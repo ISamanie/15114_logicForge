@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#dbcead">
+  <meta name="description" content="Build, test, and debug digital logic circuits in an offline circuit lab.">
+  <title>LogicForge · Circuit Lab</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="./fonts/PressStart2P-Regular.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="cabinet">
+  <header class="topbar">
+    <a class="brand" href="#campaign" aria-label="LogicForge Circuit Lab">
+      <span class="brand-icon" data-icon="brand"></span><span>Logic<span class="brand-accent">Forge</span></span>
+    </a>
+    <nav class="main-nav" aria-label="Game modes">
+      <button id="campaign-nav" data-mode="campaign"><span data-icon="chip"></span> Campaign</button>
+      <button id="sandbox-nav" data-mode="sandbox"><span data-icon="layers"></span> Sandbox</button>
+      <button id="blueprints-nav"><span data-icon="book"></span> Blueprints</button>
+    </nav>
+    <div class="topbar-end"><button class="secondary guide-button" id="guide"><span data-icon="help"></span> Cheatsheet <kbd>H</kbd></button><span class="vents" aria-hidden="true"></span></div>
+  </header>
+
+  <main class="app">
+    <div class="workbench">
+      <section class="panel editor" aria-label="Circuit editor">
+        <div class="editor-toolbar">
+          <div class="toolbar-group">
+            <button id="select-tool" class="icon-button selected" aria-label="Select and move" title="Select and move (V)"><span data-icon="cursor"></span></button>
+            <button id="box-tool" class="icon-button" aria-label="Box select" title="Box select (B)"><span data-icon="marquee"></span></button>
+            <button id="wire-tool" class="icon-button" aria-label="Draw wire" title="Draw wire (W)"><span data-icon="wire"></span></button>
+            <span class="divider"></span>
+            <button id="undo" class="icon-button" aria-label="Undo" title="Undo (Ctrl+Z)"><span data-icon="undo"></span></button>
+            <button id="redo" class="icon-button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)"><span data-icon="redo"></span></button>
+            <button id="rotate" class="icon-button" aria-label="Rotate selection" title="Rotate selection (R)"><span data-icon="rotate"></span></button>
+            <button id="copy" class="icon-button" aria-label="Copy selection" title="Copy selection (Ctrl+C)"><span data-icon="copy"></span></button>
+            <button id="paste" class="icon-button" aria-label="Paste group" title="Paste group (Ctrl+V)"><span data-icon="paste"></span></button>
+            <button id="delete" class="icon-button" aria-label="Delete selection" title="Delete selection (Delete)"><span data-icon="trash"></span></button>
+          </div>
+          <div class="toolbar-group board-actions" id="board-actions"></div>
+        </div>
+
+        <div class="screen-shell">
+        <div class="stage" id="stage" tabindex="0" aria-label="Circuit grid. Click a pin or output LED to finish the wire. Click the grid to add an intermediate corner. Shift-drag to select blocks. Drag empty space to pan. Scroll to zoom.">
+          <div class="graticule" aria-hidden="true"></div>
+          <canvas id="gpu" aria-hidden="true"></canvas><canvas id="overlay" aria-hidden="true"></canvas>
+          <div class="stage-legend" id="stage-legend"><span class="signal high"></span> HIGH <span class="signal low"></span> LOW <span class="signal floating"></span> FLOATING</div>
+          <div id="tool-message" class="tool-message" hidden></div>
+          <div class="zoom-control" aria-label="Canvas zoom">
+            <button id="zoom-out" aria-label="Zoom out" title="Zoom out"><span data-icon="minus"></span></button>
+            <button id="zoom-readout" aria-label="Reset zoom" title="Reset zoom">100%</button>
+            <button id="zoom-in" aria-label="Zoom in" title="Zoom in"><span data-icon="plus"></span></button>
+            <button id="fit" aria-label="Fit circuit" title="Fit circuit"><span data-icon="fit"></span></button>
+          </div>
+          <div class="canvas-help"><span data-icon="mouse"></span><span>Drag to pan</span><span class="canvas-help-dot"></span><span>Scroll to zoom</span></div>
+        </div>
+        </div>
+
+        <div class="editor-bottom">
+          <div class="simulation-controls">
+            <button id="running" class="run-control"></button>
+            <button id="step" class="text-button" title="Advance exactly one tick"><span data-icon="step"></span> Step</button>
+            <button id="waveform" class="text-button waveform-button" title="Open the logic analyzer"><span data-icon="pulse"></span> <span>Waveforms</span></button>
+          </div>
+          <div class="editor-metrics" id="editor-metrics"></div>
+        </div>
+      </section>
+
+      <section class="panel parts-panel" aria-labelledby="components-title">
+        <div class="component-caption"><span class="panel-icon" data-icon="component"></span><div><h2 id="components-title">Components</h2><p>Click a part to place it.</p></div></div>
+        <div class="palette" id="palette"></div>
+      </section>
+
+      <aside class="panel mission-bay" aria-label="Mission and progression">
+        <header class="heading">
+          <div id="breadcrumbs" class="breadcrumbs"></div>
+          <h1 id="page-title">Circuit Lab</h1>
+          <div class="heading-actions" id="heading-actions"></div>
+        </header>
+        <section class="right-column" id="inspector" aria-label="Mission and verification"></section>
+        <details class="journey-drawer" id="journey-drawer">
+          <summary id="journey-toggle"></summary>
+          <div class="journey-panel" id="journey"></div>
+        </details>
+      </aside>
+    </div>
+
+    <footer class="status-bar">
+      <span id="runtime-status"><span class="status-light"></span> Simulator ready</span>
+      <span id="save-status"><span data-icon="check-circle"></span> Saved locally</span>
+    </footer>
+  </main>
+  </div>
+
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <input type="file" id="import-file" accept="application/json,.json" hidden>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1436 @@
+[
+  {
+    "moduleId": "half-adder",
+    "name": "Half Adder",
+    "category": "Adders",
+    "tags": [
+      "1-bit",
+      "sum",
+      "carry"
+    ],
+    "summary": "Add two bits and expose the sum and carry separately.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "A",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "B",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n5",
+        "label": "S",
+        "bitWidth": 1
+      },
+      {
+        "id": "n6",
+        "label": "C",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 2,
+      "propagationDelayTicks": 1
+    }
+  },
+  {
+    "moduleId": "full-adder",
+    "name": "Full Adder",
+    "category": "Adders",
+    "tags": [
+      "1-bit",
+      "sum",
+      "carry"
+    ],
+    "summary": "Add two bits and an incoming carry.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "A",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "B",
+        "bitWidth": 1
+      },
+      {
+        "id": "n3",
+        "label": "Cin",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n9",
+        "label": "S",
+        "bitWidth": 1
+      },
+      {
+        "id": "n10",
+        "label": "Cout",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 5,
+      "propagationDelayTicks": 3
+    }
+  },
+  {
+    "moduleId": "ripple",
+    "name": "4-Bit Ripple-Carry Adder",
+    "category": "Adders",
+    "tags": [
+      "4-bit",
+      "carry",
+      "ripple"
+    ],
+    "summary": "Pass the carry forward through each bit position.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "A0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "A1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n3",
+        "label": "A2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n4",
+        "label": "A3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n5",
+        "label": "B0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n6",
+        "label": "B1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n7",
+        "label": "B2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n8",
+        "label": "B3",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n26",
+        "label": "S0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n27",
+        "label": "S1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n28",
+        "label": "S2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n29",
+        "label": "S3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n30",
+        "label": "Cout",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 17,
+      "propagationDelayTicks": 7
+    }
+  },
+  {
+    "moduleId": "lookahead",
+    "name": "4-Bit Carry-Lookahead Adder",
+    "category": "Adders",
+    "tags": [
+      "4-bit",
+      "carry",
+      "lookahead"
+    ],
+    "summary": "Expand the carry equations so groups can compute in parallel.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "A0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "A1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n3",
+        "label": "A2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n4",
+        "label": "A3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n5",
+        "label": "B0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n6",
+        "label": "B1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n7",
+        "label": "B2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n8",
+        "label": "B3",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n36",
+        "label": "S0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n37",
+        "label": "S1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n38",
+        "label": "S2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n39",
+        "label": "S3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n40",
+        "label": "Cout",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 27,
+      "propagationDelayTicks": 6
+    }
+  },
+  {
+    "moduleId": "kogge-stone",
+    "name": "4-Bit Kogge–Stone Adder",
+    "category": "Adders",
+    "tags": [
+      "4-bit",
+      "carry",
+      "kogge-stone"
+    ],
+    "summary": "Compute carries in a dense parallel-prefix network.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "A0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "A1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n3",
+        "label": "A2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n4",
+        "label": "A3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n5",
+        "label": "B0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n6",
+        "label": "B1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n7",
+        "label": "B2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n8",
+        "label": "B3",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n35",
+        "label": "S0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n36",
+        "label": "S1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n37",
+        "label": "S2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n38",
+        "label": "S3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n39",
+        "label": "Cout",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 26,
+      "propagationDelayTicks": 5
+    }
+  },
+  {
+    "moduleId": "brent-kung",
+    "name": "4-Bit Brent–Kung Adder",
+    "category": "Adders",
+    "tags": [
+      "4-bit",
+      "carry",
+      "brent-kung"
+    ],
+    "summary": "Use a sparse prefix tree to reduce the number of carry cells.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "A0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "A1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n3",
+        "label": "A2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n4",
+        "label": "A3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n5",
+        "label": "B0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n6",
+        "label": "B1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n7",
+        "label": "B2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n8",
+        "label": "B3",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n32",
+        "label": "S0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n33",
+        "label": "S1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n34",
+        "label": "S2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n35",
+        "label": "S3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n36",
+        "label": "Cout",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 23,
+      "propagationDelayTicks": 6
+    }
+  },
+  {
+    "moduleId": "mux2",
+    "name": "2:1 Multiplexer",
+    "category": "Data routing",
+    "tags": [
+      "MUX",
+      "selector",
+      "routing"
+    ],
+    "summary": "Select one data input using a binary address.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "I0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "I1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n3",
+        "label": "S0",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n8",
+        "label": "Y",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 4,
+      "propagationDelayTicks": 3
+    }
+  },
+  {
+    "moduleId": "mux4",
+    "name": "4:1 Multiplexer",
+    "category": "Data routing",
+    "tags": [
+      "MUX",
+      "selector",
+      "routing"
+    ],
+    "summary": "Select one data input using a binary address.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "I0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "I1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n3",
+        "label": "I2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n4",
+        "label": "I3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n5",
+        "label": "S0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n6",
+        "label": "S1",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n19",
+        "label": "Y",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 12,
+      "propagationDelayTicks": 5
+    }
+  },
+  {
+    "moduleId": "mux8",
+    "name": "8:1 Multiplexer",
+    "category": "Data routing",
+    "tags": [
+      "MUX",
+      "selector",
+      "routing"
+    ],
+    "summary": "Select one data input using a binary address.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "I0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "I1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n3",
+        "label": "I2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n4",
+        "label": "I3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n5",
+        "label": "I4",
+        "bitWidth": 1
+      },
+      {
+        "id": "n6",
+        "label": "I5",
+        "bitWidth": 1
+      },
+      {
+        "id": "n7",
+        "label": "I6",
+        "bitWidth": 1
+      },
+      {
+        "id": "n8",
+        "label": "I7",
+        "bitWidth": 1
+      },
+      {
+        "id": "n9",
+        "label": "S0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n10",
+        "label": "S1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n11",
+        "label": "S2",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n40",
+        "label": "Y",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 28,
+      "propagationDelayTicks": 7
+    }
+  },
+  {
+    "moduleId": "demux",
+    "name": "1:2 Demultiplexer",
+    "category": "Data routing",
+    "tags": [
+      "DEMUX",
+      "routing"
+    ],
+    "summary": "Steer one data bit onto either of two outputs.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "D",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "S",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n6",
+        "label": "Y0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n7",
+        "label": "Y1",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 3,
+      "propagationDelayTicks": 2
+    }
+  },
+  {
+    "moduleId": "encoder",
+    "name": "4:2 Priority Encoder",
+    "category": "Data routing",
+    "tags": [
+      "encoder",
+      "priority"
+    ],
+    "summary": "Encode the highest asserted input and flag when any input is active.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "I0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "I1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n3",
+        "label": "I2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n4",
+        "label": "I3",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n12",
+        "label": "Y0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n13",
+        "label": "Y1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n14",
+        "label": "Valid",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 7,
+      "propagationDelayTicks": 3
+    }
+  },
+  {
+    "moduleId": "decoder",
+    "name": "2:4 Decoder",
+    "category": "Data routing",
+    "tags": [
+      "decoder",
+      "one-hot"
+    ],
+    "summary": "Translate a two-bit address into one active output.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "A0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "A1",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n9",
+        "label": "Y0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n10",
+        "label": "Y1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n11",
+        "label": "Y2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n12",
+        "label": "Y3",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 6,
+      "propagationDelayTicks": 2
+    }
+  },
+  {
+    "moduleId": "multiplier",
+    "name": "4-Bit Array Multiplier",
+    "category": "Arithmetic",
+    "tags": [
+      "4-bit",
+      "multiply",
+      "unsigned"
+    ],
+    "summary": "Reduce rows of partial products into a full eight-bit product.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "A0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "A1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n3",
+        "label": "A2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n4",
+        "label": "A3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n5",
+        "label": "B0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n6",
+        "label": "B1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n7",
+        "label": "B2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n8",
+        "label": "B3",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n74",
+        "label": "P0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n75",
+        "label": "P1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n76",
+        "label": "P2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n77",
+        "label": "P3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n78",
+        "label": "P4",
+        "bitWidth": 1
+      },
+      {
+        "id": "n79",
+        "label": "P5",
+        "bitWidth": 1
+      },
+      {
+        "id": "n80",
+        "label": "P6",
+        "bitWidth": 1
+      },
+      {
+        "id": "n81",
+        "label": "P7",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 64,
+      "propagationDelayTicks": 15
+    }
+  },
+  {
+    "moduleId": "booth",
+    "name": "4-Bit Booth Multiplier",
+    "category": "Arithmetic",
+    "tags": [
+      "4-bit",
+      "multiply",
+      "signed"
+    ],
+    "summary": "Signed two’s-complement multiplication using radix-2 Booth recoding.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "A0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "A1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n3",
+        "label": "A2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n4",
+        "label": "A3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n5",
+        "label": "B0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n6",
+        "label": "B1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n7",
+        "label": "B2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n8",
+        "label": "B3",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n370",
+        "label": "P0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n371",
+        "label": "P1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n372",
+        "label": "P2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n373",
+        "label": "P3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n374",
+        "label": "P4",
+        "bitWidth": 1
+      },
+      {
+        "id": "n375",
+        "label": "P5",
+        "bitWidth": 1
+      },
+      {
+        "id": "n376",
+        "label": "P6",
+        "bitWidth": 1
+      },
+      {
+        "id": "n377",
+        "label": "P7",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 360,
+      "propagationDelayTicks": 25
+    }
+  },
+  {
+    "moduleId": "comparator",
+    "name": "4-Bit Comparator",
+    "category": "Arithmetic",
+    "tags": [
+      "compare",
+      "magnitude"
+    ],
+    "summary": "Compare unsigned words with equal, greater-than, and less-than outputs.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "A0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "A1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n3",
+        "label": "A2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n4",
+        "label": "A3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n5",
+        "label": "B0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n6",
+        "label": "B1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n7",
+        "label": "B2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n8",
+        "label": "B3",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n36",
+        "label": "EQ",
+        "bitWidth": 1
+      },
+      {
+        "id": "n37",
+        "label": "GT",
+        "bitWidth": 1
+      },
+      {
+        "id": "n38",
+        "label": "LT",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 25,
+      "propagationDelayTicks": 10
+    }
+  },
+  {
+    "moduleId": "alu",
+    "name": "4-Bit ALU",
+    "category": "Arithmetic",
+    "tags": [
+      "ALU",
+      "add",
+      "XOR"
+    ],
+    "summary": "Opcodes 00 load B, 01 add, 10 XOR, and 11 pass A.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "A0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "A1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n3",
+        "label": "A2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n4",
+        "label": "A3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n5",
+        "label": "B0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n6",
+        "label": "B1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n7",
+        "label": "B2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n8",
+        "label": "B3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n9",
+        "label": "Op0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n10",
+        "label": "Op1",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n80",
+        "label": "Y0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n81",
+        "label": "Y1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n82",
+        "label": "Y2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n83",
+        "label": "Y3",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 69,
+      "propagationDelayTicks": 10
+    }
+  },
+  {
+    "moduleId": "sr-latch",
+    "name": "SR Latch",
+    "category": "Sequential",
+    "tags": [
+      "NOR",
+      "latch",
+      "memory"
+    ],
+    "summary": "Cross-coupled NOR gates store one bit until set or reset.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "S",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "R",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n5",
+        "label": "Q",
+        "bitWidth": 1
+      },
+      {
+        "id": "n6",
+        "label": "NQ",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 2,
+      "propagationDelayTicks": null
+    }
+  },
+  {
+    "moduleId": "dff",
+    "name": "D Flip-Flop",
+    "category": "Sequential",
+    "tags": [
+      "edge",
+      "storage",
+      "clock"
+    ],
+    "summary": "A master–slave circuit captures data on the rising edge.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "D",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "CLK",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n17",
+        "label": "Q",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 14,
+      "propagationDelayTicks": null
+    }
+  },
+  {
+    "moduleId": "register",
+    "name": "4-Bit Register",
+    "category": "Sequential",
+    "tags": [
+      "register",
+      "memory",
+      "parallel"
+    ],
+    "summary": "Capture four data bits simultaneously on a rising edge.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "D0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "D1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n3",
+        "label": "D2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n4",
+        "label": "D3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n5",
+        "label": "CLK",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n50",
+        "label": "Q0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n51",
+        "label": "Q1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n52",
+        "label": "Q2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n53",
+        "label": "Q3",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 44,
+      "propagationDelayTicks": null
+    }
+  },
+  {
+    "moduleId": "shift-register",
+    "name": "4-Bit Shift Register",
+    "category": "Sequential",
+    "tags": [
+      "shift",
+      "serial",
+      "register"
+    ],
+    "summary": "Shift an incoming bit through four edge-triggered storage cells.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "D",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "CLK",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n47",
+        "label": "Q0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n48",
+        "label": "Q1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n49",
+        "label": "Q2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n50",
+        "label": "Q3",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 44,
+      "propagationDelayTicks": null
+    }
+  },
+  {
+    "moduleId": "counter",
+    "name": "4-Bit Program Counter",
+    "category": "Sequential",
+    "tags": [
+      "counter",
+      "program counter",
+      "wrap"
+    ],
+    "summary": "Reset or increment a four-bit address on the rising clock edge.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "En",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "Rst",
+        "bitWidth": 1
+      },
+      {
+        "id": "n3",
+        "label": "CLK",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n65",
+        "label": "Q0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n66",
+        "label": "Q1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n67",
+        "label": "Q2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n68",
+        "label": "Q3",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 61,
+      "propagationDelayTicks": null
+    }
+  },
+  {
+    "moduleId": "cpu",
+    "name": "4-Bit Microprocessor",
+    "category": "Sequential",
+    "tags": [
+      "CPU",
+      "ALU",
+      "program counter"
+    ],
+    "summary": "An accumulator CPU with external instruction/data inputs, reset, a program counter, and a zero flag.",
+    "inputs": [
+      {
+        "id": "n1",
+        "label": "D0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n2",
+        "label": "D1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n3",
+        "label": "D2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n4",
+        "label": "D3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n5",
+        "label": "Op0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n6",
+        "label": "Op1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n7",
+        "label": "Rst",
+        "bitWidth": 1
+      },
+      {
+        "id": "n8",
+        "label": "CLK",
+        "bitWidth": 1
+      }
+    ],
+    "outputs": [
+      {
+        "id": "n209",
+        "label": "A0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n210",
+        "label": "A1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n211",
+        "label": "A2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n212",
+        "label": "A3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n213",
+        "label": "PC0",
+        "bitWidth": 1
+      },
+      {
+        "id": "n214",
+        "label": "PC1",
+        "bitWidth": 1
+      },
+      {
+        "id": "n215",
+        "label": "PC2",
+        "bitWidth": 1
+      },
+      {
+        "id": "n216",
+        "label": "PC3",
+        "bitWidth": 1
+      },
+      {
+        "id": "n217",
+        "label": "Z",
+        "bitWidth": 1
+      }
+    ],
+    "metrics": {
+      "gateCount": 200,
+      "propagationDelayTicks": null
+    }
+  }
+]

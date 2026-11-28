@@ -1,0 +1,9 @@
+{
+  "name": "logicforge-v2",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node serve.mjs",
+    "blueprints": "node generate-blueprints.mjs"
+  }
+}
