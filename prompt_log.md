@@ -1,0 +1,26 @@
+build the game in spec.md, ask any clarifying questions you need before starting
+
+how do i open this in my browser
+
+wires should only be allowed to go straight if users want curved wires they must click to set the corner, and then they can extend the wire perpendicularly. The user should also be able to highlight a group of blocks to move them.
+
+and, or, not, xor, and xnor should have the appropriate circuit diagram on the block
+users should also be able to copy and paste groups of circuit blocks
+
+make it so that users can more easily snap wires to outputs
+there is still something wonky about the wires when a wire lines up with a terminal and the user clicks the terminal the wire should automatically place the corner and route to the output pit
+*pin
+
+I dont like the order of the hints given by bit, it should start from the smallest thing that could be wrong such as missing/hanging wires or two inputs being connected, and should progress in utility from there. The final hint should essentially just tell the user how to wire up the ciruit.
+
+i dislike the ui of the game generate some images of alternatives that fit the theme of the game
+I like the oscilloscope version, implement that but keep all the functionality that the current version has, implement this in the v2 folder
+
+i like it but the playable screen is too small, move the text above the screen to the right
+move v2 to the other folder in the project 15114_proj2_v2
+
+use this type of font for the game — with the attached pixel-font reference.
+
+The truth table should not record past input combinations, it should only show the output of the current inputs, the current design records past combinations and does not update properly when the circuit is updated.
+
+
