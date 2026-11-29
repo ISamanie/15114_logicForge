@@ -134,9 +134,10 @@ kbd { display: inline-grid; place-items: center; min-width: 20px; padding: 2px 4
 .parts-panel { grid-area: parts; display: flex; align-items: stretch; padding: 7px 8px; background: var(--grain), linear-gradient(125deg, #ebdcba, #d7c39c); }
 .component-caption { flex: none; display: flex; align-items: center; gap: 8px; width: 168px; padding: 8px; border-right: 1px solid #a99469; box-shadow: 1px 0 #f8e9c4; }
 .component-caption h2 { font-size: .93rem; font-weight: 730; }
-.component-caption p { margin-top: 2px; color: var(--muted); font-size: .72rem; line-height: 1.3; }
+.component-caption-controls { flex: 1; min-width: 0; display: grid; gap: 4px; }
 .panel-icon { display: grid; place-items: center; flex: none; width: 31px; height: 31px; border: 1px solid #9a7d4e; border-radius: 6px; color: #68431d; background: #d4b989; box-shadow: var(--edge-inset); }
-.palette { min-width: 0; flex: 1; display: flex; gap: 12px; overflow: auto; padding: 1px 7px 3px 12px; scrollbar-width: thin; scrollbar-color: #a08257 #decba3; }
+.palette { min-width: 0; min-height: 69px; flex: 1; display: flex; gap: 12px; overflow: auto; padding: 1px 7px 3px 12px; scrollbar-width: thin; scrollbar-color: #a08257 #decba3; }
+.palette-empty { align-self: center; color: var(--muted); font-size: .82rem; }
 .palette-group { display: flex; flex: none; position: relative; align-items: stretch; gap: 6px; padding-top: 16px; }
 .palette-group + .palette-group { border-left: 1px solid #af9b70; padding-left: 9px; }
 .palette-label { position: absolute; top: 0; color: #74572e; font: 600 .66rem/1.2 var(--mono); text-transform: uppercase; letter-spacing: .08em; }
@@ -236,6 +237,9 @@ dialog::backdrop { background: #17170d94; backdrop-filter: blur(2px); }
 .dialog-main > * + * { margin-top: 11px; }
 .dialog-main p { color: var(--muted); }
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 7px; }
+.chip-dialog-actions { flex-wrap: wrap; }
+.chip-danger { color: var(--red); }
+.breadcrumbs strong { overflow-wrap: anywhere; }
 .dialog-tabs, .filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 11px; }
 .dialog-tabs button[aria-selected='true'], .filters button[aria-pressed='true'] { border-color: #9d582c; background: #efcba3; color: #793c15; }
 .input { min-height: 33px; padding: 5px 7px; border: 1px solid #a88c58; border-radius: 5px; background: #fff2d6; color: var(--ink); box-shadow: var(--edge-inset); }
@@ -244,6 +248,9 @@ dialog::backdrop { background: #17170d94; backdrop-filter: blur(2px); }
 .search-field input { width: 100%; padding: 7px 0; border: 0; background: transparent; color: var(--ink); }
 .search-field:focus-within { outline: 2px solid #86421c; outline-offset: 1px; }
 .search-field input:focus { outline: none; }
+.search-field.component-search { gap: 4px; padding-inline: 5px; }
+.component-search svg { width: 12px; height: 12px; }
+.component-search input { min-width: 0; padding: 4px 0; font-size: .69rem; }
 .blueprint-results, .guide-grid, .package-pins { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .blueprint-card, .guide-card { display: grid; gap: 5px; padding: 9px; border: 1px solid #baa173; border-radius: 7px; background: #f7e9c9; }
 .blueprint-card h3, .guide-card h3, .package-pins h3 { font-size: .93rem; }
@@ -255,6 +262,8 @@ dialog::backdrop { background: #17170d94; backdrop-filter: blur(2px); }
 .truth-scroll thead { position: sticky; top: 0; }
 .field { display: grid; gap: 3px; color: var(--muted); font-size: .84rem; }
 .package-fields { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+.package-scope { max-width: 250px; margin-top: 8px; }
+.package-scope select { font: inherit; }
 .package-pins section { min-width: 0; }
 .pin-edit { display: flex; align-items: center; gap: 4px; margin-top: 5px; }
 .pin-edit input { min-width: 0; width: 100%; }
@@ -280,7 +289,8 @@ dialog::backdrop { background: #17170d94; backdrop-filter: blur(2px); }
   .editor-metrics .delay-metric { display: none; }
   .parts-panel { flex-direction: column; }
   .component-caption { width: auto; justify-content: flex-start; padding: 0 3px 5px; border: 0; box-shadow: none; }
-  .component-caption div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 7px; }
+  .component-caption-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+  .component-search { flex: 1; min-width: 95px; max-width: 220px; }
   .palette { padding-left: 3px; }
   .palette-item { width: 147px; }
   .mission-bay { min-height: 0; }

@@ -1,4 +1,4 @@
-import { clamp, part, parts, splitEndpoint, uid } from './engine.js';
+import { clamp, compile, part, parts, splitEndpoint, uid } from './engine.js';
 import { allowedFor, levels, moduleFor, packageSelection, starter, tiers } from './circuits.js';
 import { Board, wireAxisAt } from './board.js';
 import { icon, partIcon } from './icons.js';
@@ -7,7 +7,7 @@ import { dependencies, download, loadState, prepareImport, saveState } from './s
 const $ = selector => document.querySelector(selector);
 const escape = (value = '') => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const empty = () => ({ nodes: [], wires: [] });
-const keyFor = () => mode === 'campaign' ? level.id : 'sandbox';
+const keyFor = () => chipEdit?.key ?? (mode === 'campaign' ? level.id : 'sandbox');
 const symbol = value => value === -2 ? '!' : value == null || value < 0 ? '–' : value;
 const action = (id, name, image, className = 'secondary', disabled = false) => `<button class="${className}" id="${id}" ${disabled ? 'disabled' : ''}>${image ? icon(image, 16) : ''}${name}</button>`;
 const section = (title, image, html) => `<section class="inspector-block"><h3 class="section-title">${icon(image)}${title}</h3>${html}</section>`;
@@ -40,6 +40,7 @@ let mode = location.hash === '#sandbox' || (location.hash !== '#campaign' && sav
 let level = levels.find(item => item.id === save.level) || levels[0];
 let frequency = clamp(save.frequency || 1, 1, 10_000_000);
 let graph;
+let chipEdit;
 let revision = 0;
 let request = 0;
 let pending = 0;
@@ -80,6 +81,7 @@ function toast(message) {
 }
 
 function persist() {
+  if (chipEdit) return;
   const revision = ++saveRevision;
   $('#save-status').innerHTML = `${icon('clock', 13)} Saving locally`;
   saveState({ version: 1, graphs, progress, earned, custom, mode, level: level.id, frequency }).then(() => {
@@ -102,10 +104,14 @@ function storeUndo(before) {
   queue.redo.length = 0;
 }
 
+function rememberGraph() {
+  if (!chipEdit) graphs[keyFor()] = graph;
+}
+
 function setGraph(next, { undo = true, fit = false } = {}) {
   if (undo) storeUndo(graph);
   graph = next;
-  graphs[keyFor()] = graph;
+  rememberGraph();
   board.selection = new Set([...board.selection].filter(id => graph.nodes.some(node => node.id === id)));
   board.wiresSelected.clear();
   board.draft = null;
@@ -140,6 +146,10 @@ function restore(direction) {
 function unlocked(index) { return index === 0 || Boolean(progress[levels[index - 1]?.id]) || Boolean(progress[levels[index]?.id]); }
 
 async function enter(nextMode, nextLevel = level) {
+  if (chipEdit) {
+    toast('Save or cancel your chip edit before switching workspaces.');
+    return;
+  }
   mode = nextMode;
   level = nextLevel;
   historyReplace();
@@ -149,7 +159,7 @@ async function enter(nextMode, nextLevel = level) {
   board.wiresSelected.clear();
   selectTool('select');
   graph = graphs[keyFor()] || (mode === 'campaign' ? starter(level) : empty());
-  graphs[keyFor()] = graph;
+  rememberGraph();
   board.setGraph(graph, allModules());
   board.fit(1.18);
   $('#journey-drawer').open = false;
@@ -204,6 +214,12 @@ function renderShell() {
 }
 
 function renderHeading() {
+  if (chipEdit) {
+    $('#page-title').textContent = 'Edit chip';
+    $('#breadcrumbs').innerHTML = `Sandbox ${icon('chevron', 13)} <strong>${escape(chipEdit.original.name)}</strong>`;
+    $('#heading-actions').innerHTML = '';
+    return;
+  }
   $('#page-title').textContent = mode === 'campaign' ? 'Circuit Lab' : 'Sandbox';
   $('#breadcrumbs').innerHTML = mode === 'campaign' ? `Campaign ${icon('chevron', 13)} <strong>${escape(tiers[level.tier - 1])}</strong>` : 'Workspace <span aria-hidden="true">/</span> <strong>Sandbox</strong>';
   const count = Object.keys(progress).length;
@@ -211,6 +227,7 @@ function renderHeading() {
 }
 
 function renderPalette() {
+  const terms = $('#component-search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const modules = allModules();
   const available = mode === 'campaign' ? allowedFor(level, earned).allowed : ['INPUT', 'OUTPUT', 'NAND', 'NOR', ...['NOT', 'AND', 'OR', 'XOR', 'XNOR'].filter(type => earned[`earned-${type.toLowerCase()}`]), 'BUF', 'CLOCK', 'CONST0', 'CONST1', 'HEX', 'ANALYZER', ...Object.keys(earned), ...Object.keys(custom)];
   const groups = [
@@ -219,11 +236,17 @@ function renderPalette() {
     ['Signals & debug', available.filter(type => parts[type] && !parts[type].delay && !['INPUT', 'OUTPUT'].includes(type))],
     ['IC modules', available.filter(type => !parts[type] && part(type, modules))],
   ];
-  $('#palette').innerHTML = groups.filter(([, types]) => types.length).map(([name, types]) => `<div class="palette-group"><div class="palette-label">${name}</div>${types.map(type => {
+  const matches = groups.map(([name, types]) => [name, types.filter(type => {
+    const def = part(type, modules);
+    const kind = def.delay ? 'gate' : def.chip ? 'chip module' : '';
+    const searchable = [def.name, type, kind].join(' ').toLowerCase();
+    return type !== chipEdit?.original.moduleId && terms.every(term => searchable.includes(term));
+  })]);
+  $('#palette').innerHTML = matches.filter(([, types]) => types.length).map(([name, types]) => `<div class="palette-group"><div class="palette-label">${name}</div>${types.map(type => {
     const def = part(type, modules);
     const meta = type === 'INPUT' ? 'Signal source' : type === 'OUTPUT' ? 'Signal sink' : def.delay ? `${def.inputs.length} in · 1 out` : `${def.inputs.length} in · ${def.outputs.length} out`;
     return `<button class="palette-item" data-part="${escape(type)}" draggable="true" aria-pressed="${type === placing}" style="--part-color:${def.color}" title="Place ${escape(def.name)}"><span class="part-icon">${icon(partIcon(type), 18)}</span><span class="part-copy"><span class="part-name">${escape(def.name)}</span><span class="part-meta">${meta}</span></span><span class="part-add">${icon('plus', 14)}</span></button>`;
-  }).join('')}</div>`).join('');
+  }).join('')}</div>`).join('') || '<p class="palette-empty" role="status">No matching components.</p>';
 }
 
 function renderJourney() {
@@ -231,7 +254,7 @@ function renderJourney() {
   $('#journey-toggle').innerHTML = `${icon(customMode ? 'layers' : 'flag', 16)} <span>${customMode ? 'Custom chips' : 'Campaign map'}</span>${icon('down', 16)}`;
   if (mode === 'sandbox') {
     const modules = Object.values(custom);
-    $('#journey').innerHTML = `<div class="mission-list">${modules.length ? modules.map(module => `<button class="mission-link" data-pinout="${escape(module.moduleId)}">${icon('chip')}${escape(module.name)}</button>`).join('') : '<p class="serve-note">Select components and choose <strong>Make chip</strong> to save a reusable circuit.</p>'}</div>`;
+    $('#journey').innerHTML = `<div class="mission-list">${modules.length ? modules.map(module => `<button class="mission-link" data-pinout="${escape(module.moduleId)}">${icon('chip')}${escape(module.name)}</button>`).join('') : '<p class="serve-note">Choose <strong>Make chip</strong> to save a circuit as a reusable component.</p>'}</div>`;
     return;
   }
   $('#journey').innerHTML = `<div class="mission-list">${tiers.map((name, index) => {
@@ -254,8 +277,14 @@ function renderToolbar() {
   $('#paste').disabled = !clipboard;
   const selected = graph.nodes.some(node => !node.fixed && board.selection.has(node.id)) || board.wiresSelected.size > 0;
   $('#delete').disabled = !selected;
-  $('#board-actions').innerHTML = mode === 'sandbox' ? `${action('label-node', 'Rename', null, 'secondary', board.selection.size !== 1)}${action('package', 'Make chip', 'chip', 'secondary', !board.selection.size)}${action('reset', '', 'reset')}` : action('reset', 'Reset', 'reset');
-  $('#reset').title = mode === 'campaign' ? 'Reset this mission' : 'Clear workspace (undoable)';
+  const rename = action('label-node', 'Rename', null, 'secondary', board.selection.size !== 1);
+  const packageAction = chipEdit
+    ? action('package', 'Save changes', 'check', 'primary', !graph.nodes.length) + action('cancel-chip-edit', 'Cancel')
+    : action('package', 'Make chip', 'chip', 'secondary', !graph.nodes.length);
+  $('#board-actions').innerHTML = mode === 'sandbox'
+    ? rename + packageAction + action('reset', '', 'reset')
+    : action('reset', 'Reset', 'reset');
+  $('#reset').title = mode === 'campaign' ? 'Reset this mission' : chipEdit ? 'Clear chip canvas (undoable)' : 'Clear workspace (undoable)';
   $('#reset').setAttribute('aria-label', $('#reset').title);
   syncTools();
 }
@@ -442,7 +471,7 @@ function uniqueLabel(type, nodes = graph.nodes) {
 function toggleInput(node) {
   const value = node.value ? 0 : 1;
   graph = { ...graph, nodes: graph.nodes.map(item => item.id === node.id ? { ...item, value } : item) };
-  graphs[keyFor()] = graph;
+  rememberGraph();
   board.setGraph(graph, allModules());
   post('input', { id: node.id, value });
   persist();
@@ -493,7 +522,7 @@ function rotateSelection() {
   if (!next) { toast('This rotation would bend a straight wire. Redraw that wire with a corner first.'); return; }
   storeUndo(graph);
   graph = next;
-  graphs[keyFor()] = graph;
+  rememberGraph();
   board.draft = null;
   board.setGraph(graph, allModules());
   renderToolbar();
@@ -638,7 +667,7 @@ stage.addEventListener('pointerup', event => {
     if (finished.moved) {
       if (graph !== finished.before) {
         storeUndo(finished.before);
-        graphs[keyFor()] = graph;
+        rememberGraph();
         persist(); renderToolbar();
       }
       if (finished.blocked) toast('Select both ends of a straight wire to move it off its axis.');
@@ -719,7 +748,109 @@ function showPinout(id) {
   const module = allModules()[id];
   if (!module) return;
   const list = (title, pins) => `<section class="guide-card"><h3>${title}</h3>${pins.length ? pill(pins.map(pin => pin.label)) : '<p>None</p>'}</section>`;
-  dialogOpen('pinout', module.name, `<div class="package-pins">${list('Inputs · top to bottom', module.inputs)}${list('Outputs · top to bottom', module.outputs)}</div><p>${module.metrics?.gateCount ?? '–'} gates · ${module.metrics?.propagationDelayTicks == null ? 'Stateful circuit' : `${module.metrics.propagationDelayTicks} ticks delay`}</p><div class="dialog-buttons"><button class="secondary" data-export-chip="${escape(id)}">${icon('download', 16)} Export chip</button></div>`);
+  const manage = !chipEdit && Object.hasOwn(custom, id);
+  const controls = manage
+    ? `<button class="secondary" data-edit-chip="${escape(id)}">Edit circuit</button><button class="secondary chip-danger" data-delete-chip="${escape(id)}">Delete chip</button>`
+    : '';
+  dialogOpen('pinout', module.name, `<div class="package-pins">${list('Inputs · top to bottom', module.inputs)}${list('Outputs · top to bottom', module.outputs)}</div><p>${module.metrics?.gateCount ?? '–'} gates · ${module.metrics?.propagationDelayTicks == null ? 'Stateful circuit' : `${module.metrics.propagationDelayTicks} ticks delay`}</p><div class="dialog-buttons chip-dialog-actions"><button class="secondary" data-export-chip="${escape(id)}">${icon('download', 16)} Export chip</button>${controls}</div>`);
+}
+
+function savedChipCircuits(id) {
+  return [...Object.values(graphs), ...Object.values(earned), ...Object.values(custom).filter(chip => chip.moduleId !== id)];
+}
+
+function pruneChipUndo(matches) {
+  for (const queue of histories.values()) {
+    queue.undo = queue.undo.filter(circuit => !matches(circuit));
+    queue.redo = queue.redo.filter(circuit => !matches(circuit));
+  }
+  if (clipboard && matches(clipboard)) clipboard = null;
+}
+
+function usesChip(circuit, id) {
+  return circuit.nodes.some(node => node.type === id);
+}
+
+function editChip(id) {
+  if (chipEdit || mode !== 'sandbox' || !Object.hasOwn(custom, id)) return;
+  const original = custom[id];
+  const initial = structuredClone({ nodes: original.nodes, wires: original.wires });
+  chipEdit = { original, initial, key: Symbol(id), zoom: board.zoom, pan: { ...board.pan } };
+  dialog.close();
+  board.selection.clear();
+  selectTool('select');
+  setGraph(initial, { undo: false, fit: true });
+  renderShell();
+}
+
+async function finishChipEdit() {
+  const { key, zoom, pan } = chipEdit;
+  chipEdit = null;
+  histories.delete(key);
+  await enter('sandbox');
+  board.zoom = zoom;
+  board.pan = pan;
+  board.viewChanged();
+}
+
+function cancelChipEdit() {
+  if (graph === chipEdit.initial) {
+    finishChipEdit();
+    return;
+  }
+  dialogOpen('discard-chip', 'Discard chip changes?', '<div class="dialog-buttons">' + action('dialog-close-alt', 'Keep editing') + action('discard-chip', 'Discard changes', null, 'primary') + '</div>');
+}
+
+function saveChipEdit(original, updated) {
+  const id = original.moduleId;
+  const retained = new Set([...updated.inputs, ...updated.outputs].map(pin => pin.id));
+  const removed = new Set([...original.inputs, ...original.outputs].filter(pin => !retained.has(pin.id)).map(pin => pin.id));
+  const usesRemovedPin = circuit => {
+    if (!removed.size) return false;
+    const instances = new Set(circuit.nodes.filter(node => node.type === id).map(node => node.id));
+    return circuit.wires.some(wire => {
+      const [from, output] = splitEndpoint(wire.from);
+      const [to, input] = splitEndpoint(wire.to);
+      return (instances.has(from) && removed.has(output || original.outputs[0]?.id))
+        || (instances.has(to) && removed.has(input || original.inputs[0]?.id));
+    });
+  };
+  if (savedChipCircuits(id).some(usesRemovedPin)) throw new Error('Disconnect the pins in use before removing them from this chip.');
+
+  const library = { ...allModules(), [id]: updated };
+  const replacements = {};
+  for (const chip of [updated, ...Object.values(custom).filter(chip => chip !== original && dependencies(chip, library).some(module => module.moduleId === id))]) {
+    const model = compile(chip, library);
+    replacements[chip.moduleId] = {
+      ...chip,
+      metrics: { gateCount: model.gateCount, propagationDelayTicks: model.diagnostics.feedback ? null : model.propagationDelayTicks },
+    };
+  }
+  custom = { ...custom, ...replacements };
+  pruneChipUndo(usesRemovedPin);
+}
+
+function deleteChip(id, confirmed = false) {
+  if (chipEdit || mode !== 'sandbox' || !Object.hasOwn(custom, id)) return;
+  const module = custom[id];
+  const inUse = circuit => usesChip(circuit, id);
+  if (savedChipCircuits(id).some(inUse)) {
+    toast('This chip is in use. Remove its instances from your circuits before deleting it.');
+    return;
+  }
+  if (!confirmed) {
+    dialogOpen('delete-chip', 'Delete custom chip?', `<p>Delete <strong>${escape(module.name)}</strong> from Custom chips?</p><div class="dialog-buttons">${action('dialog-close-alt', 'Cancel')}<button class="primary" data-confirm-delete-chip="${escape(id)}">Delete chip</button></div>`);
+    return;
+  }
+  delete custom[id];
+  if (placing === id) selectTool('select');
+  pruneChipUndo(inUse);
+  renderPalette();
+  renderJourney();
+  renderToolbar();
+  persist();
+  dialog.close();
+  toast(`${module.name} deleted`);
 }
 
 function showWaveform() {
@@ -828,23 +959,65 @@ async function spawnBlueprint(id) {
 }
 
 function makeChip() {
-  if (!board.selection.size || mode !== 'sandbox') return;
+  if (!graph.nodes.length || mode !== 'sandbox') return;
   try {
-    const chip = packageSelection(graph, board.selection, allModules());
-    const editable = { inputs: chip.inputs.map(pin => ({ ...pin })), outputs: chip.outputs.map(pin => ({ ...pin })) };
-    dialogOpen('package', 'Make a chip', '<form id="chip-form"><div class="package-fields"><label class="field">Chip label<input class="input" id="chip-name" required maxlength="50" value="Custom chip"></label><label class="field">Color<input id="chip-color" class="input" type="color" value="#78bdfa"></label></div><p class="serve-note">Rename pins and use the controls to set their top-to-bottom layout.</p><div id="pin-editor" class="package-pins"></div><div class="dialog-buttons" style="margin-top:14px"><button class="primary" type="submit">Save chip</button></div></form>');
+    const circuit = new Set(graph.nodes.map(node => node.id));
+    const selected = new Set(board.selection);
+    const modules = allModules();
+    const original = chipEdit?.original;
+    const reservedPins = [...(original?.inputs || []), ...(original?.outputs || [])].map(pin => pin.id);
+    const orderPins = (pins, previous = []) => {
+      const positions = new Map(previous.map((pin, index) => [pin.id, index]));
+      return pins.map(pin => ({ ...pin })).sort((a, b) => (positions.get(a.id) ?? previous.length) - (positions.get(b.id) ?? previous.length));
+    };
+    const drafts = new Map();
+    const draftFor = nodes => {
+      if (!drafts.has(nodes)) {
+        const chip = packageSelection(graph, nodes, modules, reservedPins);
+        const editable = {
+          inputs: orderPins(chip.inputs, original?.inputs),
+          outputs: orderPins(chip.outputs, original?.outputs),
+        };
+        drafts.set(nodes, { chip, editable });
+      }
+      return drafts.get(nodes);
+    };
+    let draft = draftFor(circuit);
+    const scopeControl = !original && selected.size > 0 && selected.size < circuit.size
+      ? '<label class="field package-scope">Package<select class="input" id="chip-scope"><option value="circuit">Entire circuit</option><option value="selected">Selected blocks</option></select></label>'
+      : '';
+    dialogOpen('package', original ? 'Save chip changes' : 'Make a chip', `<form id="chip-form">
+      <div class="package-fields">
+        <label class="field">Chip label<input class="input" id="chip-name" required maxlength="50" value="${escape(original?.name || 'Custom chip')}"></label>
+        <label class="field">Color<input id="chip-color" class="input" type="color" value="${escape(original?.color || '#78bdfa')}"></label>
+      </div>
+      ${scopeControl}
+      <p class="serve-note">Rename pins and use the controls to set their top-to-bottom layout.</p>
+      <div id="pin-editor" class="package-pins"></div>
+      <div class="dialog-buttons" style="margin-top:14px"><button class="primary" type="submit">${original ? 'Save changes' : 'Save chip'}</button></div>
+    </form>`);
     const editor = $('#pin-editor');
     const render = () => {
-      editor.innerHTML = Object.entries(editable).map(([side, pins]) => `<section><h3>${side === 'inputs' ? 'Left · inputs' : 'Right · outputs'}</h3>${pins.map((pin, i) => `<div class="pin-edit"><input class="input" data-pin-side="${side}" data-pin-index="${i}" aria-label="${side} pin ${i + 1}" required maxlength="50" value="${escape(pin.label)}"><button type="button" class="icon-button" title="Move pin up" aria-label="Move pin up" data-move="-1" data-side="${side}" data-index="${i}" ${i ? '' : 'disabled'}><span style="rotate:180deg">${icon('down', 15)}</span></button><button type="button" class="icon-button" title="Move pin down" aria-label="Move pin down" data-move="1" data-side="${side}" data-index="${i}" ${i === pins.length - 1 ? 'disabled' : ''}>${icon('down', 15)}</button></div>`).join('') || '<p>None</p>'}</section>`).join('');
+      editor.innerHTML = Object.entries(draft.editable).map(([side, pins]) => `<section><h3>${side === 'inputs' ? 'Left · inputs' : 'Right · outputs'}</h3>${pins.map((pin, i) => `<div class="pin-edit"><input class="input" data-pin-side="${side}" data-pin-index="${i}" aria-label="${side} pin ${i + 1}" required maxlength="50" value="${escape(pin.label)}"><button type="button" class="icon-button" title="Move pin up" aria-label="Move pin up" data-move="-1" data-side="${side}" data-index="${i}" ${i ? '' : 'disabled'}><span style="rotate:180deg">${icon('down', 15)}</span></button><button type="button" class="icon-button" title="Move pin down" aria-label="Move pin down" data-move="1" data-side="${side}" data-index="${i}" ${i === pins.length - 1 ? 'disabled' : ''}>${icon('down', 15)}</button></div>`).join('') || '<p>None</p>'}</section>`).join('');
     };
+    const scope = $('#chip-scope');
+    scope?.addEventListener('change', () => {
+      try {
+        draft = draftFor(scope.value === 'selected' ? selected : circuit);
+        render();
+      } catch (error) {
+        scope.value = draft === drafts.get(selected) ? 'selected' : 'circuit';
+        toast(error.message);
+      }
+    });
     editor.addEventListener('input', ({ target }) => {
       const { pinSide, pinIndex } = target.dataset;
-      if (pinSide) editable[pinSide][Number(pinIndex)].label = target.value;
+      if (pinSide) draft.editable[pinSide][Number(pinIndex)].label = target.value;
     });
     editor.addEventListener('click', event => {
       const control = event.target.closest('[data-move]');
       if (!control) return;
-      const stack = editable[control.dataset.side];
+      const stack = draft.editable[control.dataset.side];
       const index = Number(control.dataset.index);
       const destination = index + Number(control.dataset.move);
       [stack[index], stack[destination]] = [stack[destination], stack[index]];
@@ -854,11 +1027,27 @@ function makeChip() {
     $('#chip-form').addEventListener('submit', event => {
       event.preventDefault();
       const name = $('#chip-name').value.trim();
+      const { chip, editable } = draft;
       if (!name || [...editable.inputs, ...editable.outputs].some(pin => !pin.label.trim())) { toast('Enter a chip label and a name for each pin.'); return; }
-      const moduleId = `custom-${uid()}`;
-      const labels = new Map([...editable.inputs, ...editable.outputs].map(pin => [pin.id, pin.label.trim()]));
+      const moduleId = original?.moduleId ?? `custom-${uid()}`;
+      const inputs = editable.inputs.map(pin => ({ ...pin, label: pin.label.trim() }));
+      const outputs = editable.outputs.map(pin => ({ ...pin, label: pin.label.trim() }));
+      const labels = new Map([...inputs, ...outputs].map(pin => [pin.id, pin.label]));
       const nodes = chip.nodes.map(node => labels.has(node.id) ? { ...node, label: labels.get(node.id) } : node);
-      custom[moduleId] = { ...chip, ...editable, nodes, moduleId, name, color: $('#chip-color').value, category: 'Custom' };
+      const updated = { ...chip, inputs, outputs, nodes, moduleId, name, color: $('#chip-color').value, category: 'Custom' };
+      if (original) {
+        try {
+          saveChipEdit(original, updated);
+        } catch (error) {
+          toast(error.message);
+          return;
+        }
+        dialog.close();
+        finishChipEdit();
+        toast(`${name} updated`);
+        return;
+      }
+      custom[moduleId] = updated;
       renderPalette(); renderJourney(); persist();
       dialog.close();
       toast(`${name} saved in Custom chips`);
@@ -906,19 +1095,21 @@ $('#import-file').addEventListener('change', async ({ target }) => {
 });
 
 function confirmReset() {
-  dialogOpen('reset', mode === 'campaign' ? 'Reset this mission?' : 'Clear Sandbox?', `<p>You can undo this from the editor toolbar.</p><div class="dialog-buttons">${action('dialog-close-alt', 'Cancel')}${action('confirm-reset', mode === 'campaign' ? 'Reset mission' : 'Clear workspace', 'reset', 'primary')}</div>`);
+  dialogOpen('reset', mode === 'campaign' ? 'Reset this mission?' : chipEdit ? 'Clear chip canvas?' : 'Clear Sandbox?', `<p>You can undo this from the editor toolbar.</p><div class="dialog-buttons">${action('dialog-close-alt', 'Cancel')}${action('confirm-reset', mode === 'campaign' ? 'Reset mission' : 'Clear workspace', 'reset', 'primary')}</div>`);
 }
 
 document.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button || button.disabled || !graph) return;
-  const { mode: nextMode, part: type, level: stageId, tier, guide, pinout, blueprint: blueprintId, exportChip } = button.dataset;
+  const { mode: nextMode, part: type, level: stageId, tier, guide, pinout, blueprint: blueprintId, exportChip, editChip: editId, deleteChip: deleteId, confirmDeleteChip: confirmDeleteId } = button.dataset;
   if (nextMode) { if (mode !== nextMode) enter(nextMode); return; }
   if (type) { selectTool(placing === type ? 'select' : 'place', placing === type ? undefined : type); return; }
   if (stageId) { const index = levels.findIndex(item => item.id === stageId); if (unlocked(index)) enter('campaign', levels[index]); return; }
   if (tier) { const number = Number(tier); expanded.set(number, !expanded.get(number)); renderJourney(); return; }
   if (guide) { showGuide(guide); return; }
   if (pinout) { showPinout(pinout); return; }
+  if (editId) { editChip(editId); return; }
+  if (deleteId || confirmDeleteId) { deleteChip(deleteId || confirmDeleteId, Boolean(confirmDeleteId)); return; }
   if (blueprintId) { button.disabled = true; spawnBlueprint(blueprintId).finally(() => { button.disabled = false; }); return; }
   if (exportChip) {
     const library = allModules();
@@ -953,6 +1144,8 @@ document.addEventListener('click', event => {
     case 'export': exportWorkspace(); break;
     case 'label-node': renameNode(); break;
     case 'package': makeChip(); break;
+    case 'cancel-chip-edit': cancelChipEdit(); break;
+    case 'discard-chip': dialog.close(); finishChipEdit(); break;
     case 'reset': confirmReset(); break;
     case 'confirm-reset': board.selection.clear(); setGraph(mode === 'campaign' ? starter(level, level.id === 'not') : empty(), { fit: true }); dialog.close(); break;
     case 'dialog-close': case 'dialog-close-alt': dialog.close(); break;
@@ -970,6 +1163,10 @@ document.addEventListener('change', ({ target }) => {
 });
 
 document.addEventListener('input', ({ target }) => {
+  if (target.id === 'component-search') {
+    renderPalette();
+    $('#palette').scrollLeft = 0;
+  }
   if (target.id === 'wave-zoom') { waveform.zoom = Number(target.value); drawWave(); }
 });
 

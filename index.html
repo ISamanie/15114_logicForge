@@ -70,7 +70,16 @@
       </section>
 
       <section class="panel parts-panel" aria-labelledby="components-title">
-        <div class="component-caption"><span class="panel-icon" data-icon="component"></span><div><h2 id="components-title">Components</h2><p>Click a part to place it.</p></div></div>
+        <div class="component-caption">
+          <span class="panel-icon" data-icon="component"></span>
+          <div class="component-caption-controls">
+            <h2 id="components-title">Components</h2>
+            <label class="search-field component-search">
+              <span data-icon="search"></span>
+              <input id="component-search" type="search" placeholder="Search parts" aria-label="Search components" aria-controls="palette" autocomplete="off">
+            </label>
+          </div>
+        </div>
         <div class="palette" id="palette"></div>
       </section>
 

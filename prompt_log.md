@@ -23,4 +23,5 @@ use this type of font for the game — with the attached pixel-font reference.
 
 The truth table should not record past input combinations, it should only show the output of the current inputs, the current design records past combinations and does not update properly when the circuit is updated.
 
+the search bar for components got removed in the ui change iteration, add it back on the block that has the component heading
 

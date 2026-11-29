@@ -380,14 +380,14 @@ export function allowedFor(level, earned) {
   return { ...level, allowed: [...level.allowed.filter(type => !['NOT', 'AND', 'OR', 'XOR', 'XNOR'].includes(type) || earned[`earned-${type.toLowerCase()}`]), ...prior.map(item => `earned-${item.id}`)] };
 }
 
-export function packageSelection(graph, selected, modules) {
+export function packageSelection(graph, selected, modules, reservedPins = []) {
   const internal = new Set(graph.nodes.filter(node => selected.has(node.id)).map(node => node.id));
   const nodes = graph.nodes.filter(node => internal.has(node.id)).map(node => ({ ...node, fixed: false }));
   if (!nodes.length) throw new Error('Select at least one component to create a chip.');
   const wires = [];
   const inPins = new Map();
   const outPins = new Map();
-  const used = new Set(nodes.map(node => node.id));
+  const used = new Set([...reservedPins, ...nodes.map(node => node.id)]);
   const left = Math.min(...nodes.map(node => node.x)) - 160;
   const right = Math.max(...nodes.map(node => node.x)) + 160;
   const top = Math.min(...nodes.map(node => node.y));
