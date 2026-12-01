@@ -1,4 +1,4 @@
-import { compile, part, ports } from './engine.js';
+import { compile, part, ports, splitEndpoint } from './engine.js';
 
 export const bits = (prefix, count) => Array.from({ length: count }, (_, i) => `${prefix}${i}`);
 const word = (prefix, count, value) => Object.fromEntries(bits(prefix, count).map((name, i) => [name, (value >> i) & 1]));
@@ -341,7 +341,7 @@ export const levels = [
   basic('half-adder', 2, 'Build a half adder', ['A', 'B'], ['S', 'C'], 'Add two one-bit numbers and return the sum bit S and carry bit C.', ['01 and 10 both produce a sum of 1.', '11 is the only input that generates a carry.', 'Use XOR for S and AND for C.'], [...combinational, 'XOR'], ({ A, B }) => ({ S: A ^ B, C: A & B })),
   basic('full-adder', 3, 'Build a full adder', ['A', 'B', 'Cin'], ['S', 'Cout'], 'Add A, B, and the incoming carry. Output one sum bit and a carry to the next stage.', ['A half adder adds two of the three inputs.', 'Add Cin to the first sum with a second half adder.', 'OR the two carry outputs.'], arithmetic, ({ A, B, Cin }) => ({ S: (A + B + Cin) & 1, Cout: (A + B + Cin) >> 1 })),
   basic('ripple', 3, 'Build a ripple-carry adder', arithmeticInputs(4), adderOutputs(4), 'Add two four-bit unsigned words. Route each stage’s carry to the next higher bit.', ['Start with a half adder at bit 0.', 'Use your full adder module for the next three bits.', 'The carry out of bit 3 becomes Cout.'], arithmetic, adderTruth),
-  basic('prefix', 3, 'Build a parallel-prefix adder', arithmeticInputs(4), adderOutputs(4), 'Add two four-bit words within six gate ticks using a Brent–Kung or Kogge–Stone carry network.', ['Compute generate G = A AND B and propagate P = A XOR B for each bit.', 'Combine adjacent groups using Ghigh OR (Phigh AND Glow) and Phigh AND Plow.', 'Compute carry groups in parallel. Each sum bit is its propagate bit XOR the previous carry.'], arithmetic, adderTruth, { budget: 6 }),
+  basic('prefix', 3, 'Build a parallel-prefix adder', arithmeticInputs(4), adderOutputs(4), 'Add two four-bit words within six gate ticks using a Brent–Kung or Kogge–Stone carry network.', ['Compute generate G = A AND B and propagate P = A XOR B for each bit.', 'Merge a lower-bit group with the higher-bit group next to it. The merged generate signal G = Ghigh OR (Phigh AND Glow) means the high group makes its own carry or passes a carry from the low group. The merged propagate signal P = Phigh AND Plow means both groups can pass an incoming carry. Feed the merged G and P into the next prefix stage. For any group that starts at bit 0, G is the carry into the next sum bit, or Cout if it covers all four bits.', 'Compute carry groups in parallel. Each sum bit is its propagate bit XOR the previous carry.'], arithmetic, adderTruth, { budget: 6 }),
   basic('multiplier', 3, 'Build an array multiplier', arithmeticInputs(4), bits('P', 8), 'Multiply two unsigned four-bit words. P0 is the least significant bit of the eight-bit product.', ['An AND gate computes each one-bit partial product.', 'A partial product Aᵢ AND Bⱼ belongs in bit column i + j.', 'Use half and full adders to reduce each column. Send its carry to the next column.'], arithmetic, values => word('P', 8, number(values, 'A', 4) * number(values, 'B', 4))),
   base('sr-latch', 4, 'Build an SR latch', ['S', 'R'], ['Q', 'NQ'], 'Store a bit with set and reset. When both inputs are LOW, retain the previous state.', ['Feedback is intentional in memory circuits.', 'Use two NOR gates and cross-connect the outputs to the other gate’s input.', 'R controls the gate that outputs Q. S controls the gate that outputs NQ.'], sequential, [[0, 1, 0, 'Reset'], [0, 0, 0, 'Hold 0'], [1, 0, 1, 'Set'], [0, 0, 1, 'Hold 1'], [0, 1, 0, 'Reset again']].map(([S, R, Q, label]) => ({ in: { S, R }, out: { Q, NQ: 1 - Q }, label })), { sequential: true }),
   base('dff', 4, 'Build a D flip-flop', ['D', 'CLK'], ['Q'], 'Capture D on a rising CLK edge. Changes to D between edges must leave Q unchanged.', ['Build two gated latches in series.', 'The master accepts D while CLK is LOW. The slave copies the master while CLK is HIGH.', 'Delay the opening of each latch by gating the clock with a copy delayed through two buffers.'], sequential, dffTests(1), { sequential: true }),
@@ -374,10 +374,11 @@ export function moduleFor(level, graph, result) {
   };
 }
 
-export function allowedFor(level, earned) {
+export function allowedFor(level, earned, custom = {}) {
   const index = levels.indexOf(level);
   const prior = levels.slice(0, index).filter(item => earned[`earned-${item.id}`]);
-  return { ...level, allowed: [...level.allowed.filter(type => !['NOT', 'AND', 'OR', 'XOR', 'XNOR'].includes(type) || earned[`earned-${type.toLowerCase()}`]), ...prior.map(item => `earned-${item.id}`)] };
+  const basicParts = level.allowed.filter(type => !['NOT', 'AND', 'OR', 'XOR', 'XNOR'].includes(type) || earned[`earned-${type.toLowerCase()}`]);
+  return { ...level, allowed: [...basicParts, ...prior.map(item => `earned-${item.id}`), ...Object.keys(custom)] };
 }
 
 export function packageSelection(graph, selected, modules, reservedPins = []) {
@@ -414,13 +415,17 @@ export function packageSelection(graph, selected, modules, reservedPins = []) {
     return node.label || def.pinLabels?.[pin] || pin;
   };
   for (const wire of graph.wires) {
-    const from = internal.has(wire.from.split('.')[0]);
-    const to = internal.has(wire.to.split('.')[0]);
+    const from = internal.has(splitEndpoint(wire.from)[0]);
+    const to = internal.has(splitEndpoint(wire.to)[0]);
     if (!from && !to) continue;
+    if (wire.end) {
+      wires.push(wire);
+      continue;
+    }
     if (to) {
       connectedInputs.add(wire.to);
       const source = from ? wire.from : `${addPort('INPUT', inPins, wire.from, pinLabel(wire.from), left).id}.out`;
-      wires.push(from ? wire : { from: source, to: wire.to, waypoints: [] });
+      wires.push(from ? wire : { from: source, to: wire.to, waypoints: [], ...(wire.label && { label: wire.label }) });
     }
     if (from) {
       connectedOutputs.add(wire.from);
@@ -429,6 +434,7 @@ export function packageSelection(graph, selected, modules, reservedPins = []) {
   }
   for (const node of nodes.slice().filter(node => internal.has(node.id))) {
     const def = part(node.type, modules);
+    if (def.junction) continue;
     for (const pin of def.inputs) {
       const endpoint = `${node.id}.${pin}`;
       if (connectedInputs.has(endpoint)) continue;

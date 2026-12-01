@@ -11,6 +11,7 @@ const gate = (name, inputs, color = '#b6a0ff') => ({ name, inputs, outputs: out,
 export const parts = {
   INPUT: { name: 'Input switch', inputs: [], outputs: out, color: '#4ee3ae' },
   OUTPUT: { name: 'Output LED', inputs: unary, outputs: [], color: '#ffca79' },
+  JUNCTION: { name: 'Junction', inputs: unary, outputs: out, junction: true },
   NAND: gate('NAND', binary), NOR: gate('NOR', binary),
   NOT: gate('NOT', unary), AND: gate('AND', binary), OR: gate('OR', binary),
   XOR: gate('XOR', binary), XNOR: gate('XNOR', binary), BUF: gate('Buffer', unary),
@@ -32,7 +33,7 @@ export function part(type, modules = {}) {
   };
 }
 
-export function splitEndpoint(endpoint) {
+export function splitEndpoint(endpoint = '') {
   const dot = endpoint.lastIndexOf('.');
   return dot < 0 ? [endpoint, ''] : [endpoint.slice(0, dot), endpoint.slice(dot + 1)];
 }
@@ -74,24 +75,31 @@ export function compile(graph, modules = {}) {
         for (const pin of def.outputs) connect(`${path}.${pin}`, `${path}/${pin}.in0`);
         continue;
       }
+      if (def.junction) {
+        sinkPaths.push(`${path}.in0`);
+        connect(`${path}.out`, `${path}.in0`);
+        continue;
+      }
       const inputPaths = def.inputs.map(pin => `${path}.${pin}`);
       if (node.type !== 'ANALYZER') sinkPaths.push(...inputPaths);
       if (!def.outputs.length || (prefix && node.type === 'INPUT')) continue;
       signals.set(`${path}.out`, elements.length);
       elements.push({ path, type: node.type, delay: def.delay || 0, inputPaths, initial: node.value ? 1 : 0 });
     }
+    function wirePin(reference, direction) {
+      if (reference == null) return null;
+      const [id, pin] = splitEndpoint(reference);
+      const node = nodes.get(id);
+      const names = node && part(node.type, modules)[direction];
+      const name = pin || names?.[0];
+      if (!names?.includes(name)) throw new Error('A wire refers to a missing component or pin.');
+      return `${prefix}${id}.${name}`;
+    }
     for (const wire of circuit.wires) {
-      const [fromId, fromPin] = splitEndpoint(wire.from);
-      const [toId, toPin] = splitEndpoint(wire.to);
-      const from = nodes.get(fromId);
-      const to = nodes.get(toId);
-      const output = fromPin || part(from?.type, modules)?.outputs[0];
-      const input = toPin || part(to?.type, modules)?.inputs[0];
-      if (!from || !to || !part(from.type, modules).outputs.includes(output) || !part(to.type, modules).inputs.includes(input)) {
-        throw new Error('A wire refers to a missing component or pin.');
-      }
-      const fromPath = `${prefix}${fromId}.${output}`;
-      const toPath = `${prefix}${toId}.${input}`;
+      const fromPath = wirePin(wire.from, 'outputs');
+      const toPath = wirePin(wire.to, 'inputs');
+      if (wire.end && Boolean(fromPath) !== Boolean(toPath)) continue;
+      if (!fromPath || !toPath) throw new Error('A wire refers to a missing component or pin.');
       drivers.set(toPath, (drivers.get(toPath) || 0) + 1);
       connect(toPath, fromPath);
     }
@@ -146,6 +154,7 @@ export function compile(graph, modules = {}) {
   const pins = Object.create(null);
   const inputs = Object.create(null);
   const outputs = Object.create(null);
+  const outputDelayTicks = Object.create(null);
   const clocks = [];
   for (const node of graph.nodes) {
     const def = part(node.type, modules);
@@ -154,11 +163,15 @@ export function compile(graph, modules = {}) {
       pins[endpoint] = resolve(endpoint);
     }
     if (node.type === 'INPUT') inputs[node.label || node.id] = pins[`${node.id}.out`];
-    if (node.type === 'OUTPUT') outputs[node.label || node.id] = pins[`${node.id}.in0`];
+    if (node.type === 'OUTPUT') {
+      const source = pins[`${node.id}.in0`];
+      outputs[node.label || node.id] = source;
+      outputDelayTicks[node.id] = source >= 0 && indegree[source] === 0 ? depth[source] : null;
+    }
   }
   for (const [index, element] of elements.entries()) if (element.type === 'CLOCK') clocks.push(index);
   const propagationDelayTicks = Object.values(outputs).reduce((delay, index) => Math.max(delay, depth[index] || 0), 0);
-  return { elements, dependents, pins, inputs, outputs, clocks, diagnostics, gateCount, propagationDelayTicks };
+  return { elements, dependents, pins, inputs, outputs, outputDelayTicks, clocks, diagnostics, gateCount, propagationDelayTicks };
 }
 
 export function logic(type, a, b) {
@@ -275,7 +288,7 @@ export function verify(graph, modules, level) {
   const model = compile(graph, modules);
   let allowed = true;
   const allowedTypes = new Set(level.allowed);
-  for (const node of graph.nodes) if (!allowedTypes.has(node.type)) allowed = false;
+  for (const node of graph.nodes) if (node.type !== 'JUNCTION' && !allowedTypes.has(node.type)) allowed = false;
   const pinMatch = (actual, expected) => Object.keys(actual).length === expected.length && expected.every(label => Object.hasOwn(actual, label));
   const interfaces = pinMatch(model.inputs, level.inputs) && pinMatch(model.outputs, level.outputs)
     && graph.nodes.filter(node => node.type === 'INPUT').length === level.inputs.length

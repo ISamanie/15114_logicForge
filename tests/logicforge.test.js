@@ -3,8 +3,10 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { Worker } from 'node:worker_threads';
-import { packageSelection } from '../circuits.js';
+import { Board } from '../board.js';
+import { allowedFor, levels, packageSelection } from '../circuits.js';
 import { compile, Simulator, UNKNOWN, verify } from '../engine.js';
+import { prepareImport } from '../storage.js';
 
 function circuit(components, connections) {
   return {
@@ -12,6 +14,77 @@ function circuit(components, connections) {
     wires: connections.map(([from, to]) => ({ from, to })),
   };
 }
+
+function wireBoard(graph) {
+  const board = Object.assign(Object.create(Board.prototype), {
+    zoom: 1, selection: new Set(), invalidate() {},
+  });
+  board.setGraph(graph, {});
+  return board;
+}
+
+test('named open wires survive import and move with either of their attached pins', () => {
+  const graph = {
+    nodes: [
+      { id: 'A', type: 'INPUT', label: 'A', x: 0, y: 0 },
+      { id: 'Y', type: 'OUTPUT', label: 'Y', x: 300, y: 100 },
+    ],
+    wires: [
+      { from: 'A.out', axis: 'x', waypoints: [[105, 0]], end: [105, 55], label: 'Source stub' },
+      { to: 'Y.in0', axis: 'x', waypoints: [], end: [160, 100], label: 'Sink stub' },
+    ],
+  };
+  const imported = prepareImport({ graph }, {}).graph;
+  assert.deepEqual(imported.wires, graph.wires);
+  const model = compile(imported);
+  assert.equal(model.diagnostics.floating, 1);
+  assert.equal(new Simulator(model).read(model.outputs.Y), UNKNOWN);
+
+  const board = wireBoard(imported);
+  assert.equal(board.hit({ x: 105, y: 55 }, true).tip.index, 0);
+  assert.equal(board.hit({ x: 160, y: 100 }, true).tip.index, 1);
+  const moved = board.reposition(imported, new Set(['A', 'Y']), node => ({ ...node, x: node.x + 20, y: node.y + 15 }), { x: 20, y: 15 });
+  assert.deepEqual(moved.wires.map(wire => wire.end), [[125, 70], [180, 115]]);
+  assert.deepEqual(moved.wires[0].waypoints, [[125, 15]]);
+  assert.deepEqual(moved.wires.map(wire => wire.label), ['Source stub', 'Sink stub']);
+});
+
+test('splitting a named wire carries the same signal to both sinks with zero added delay', () => {
+  const graph = {
+    nodes: [
+      { id: 'A', type: 'INPUT', label: 'A', x: 0, y: 0 },
+      { id: 'Y', type: 'OUTPUT', label: 'Y', x: 300, y: 0 },
+      { id: 'Z', type: 'OUTPUT', label: 'Z', x: 300, y: 100 },
+    ],
+    wires: [{ from: 'A.out', to: 'Y.in0', axis: 'x', waypoints: [], label: 'Shared clock' }],
+  };
+  const board = wireBoard(graph);
+  const point = { x: 145, y: 3 };
+  const split = board.splitWire(board.hit(point, true).wire, point, 'joint');
+  assert.deepEqual(split.node, { id: 'joint', type: 'JUNCTION', x: 145, y: 0 });
+  assert.deepEqual(split.wires, [
+    { from: 'A.out', to: 'joint.in0', axis: 'x', waypoints: [], label: 'Shared clock' },
+    { from: 'joint.out', to: 'Y.in0', axis: 'x', waypoints: [] },
+  ]);
+
+  const branched = {
+    nodes: [...graph.nodes, split.node],
+    wires: [...split.wires, { from: 'joint.out', to: 'Z.in0', axis: 'y', waypoints: [[145, 100]] }],
+  };
+  const imported = prepareImport({ graph: branched }, {}).graph;
+  const result = verify(imported, {}, {
+    inputs: ['A'],
+    outputs: ['Y', 'Z'],
+    allowed: ['INPUT', 'OUTPUT'],
+    vectors: [
+      { in: { A: 0 }, out: { Y: 0, Z: 0 } },
+      { in: { A: 1 }, out: { Y: 1, Z: 1 } },
+    ],
+  });
+  assert.equal(result.passed, true);
+  assert.equal(result.propagationDelayTicks, 0);
+  assert.equal(result.gateCount, 0);
+});
 
 const delayCircuit = circuit(
   [
@@ -39,6 +112,7 @@ test('propagation delay is the longest output path and counts toward the mission
   const model = compile(delayCircuit);
   assert.equal(model.gateCount, 3);
   assert.equal(model.propagationDelayTicks, 2);
+  assert.deepEqual({ ...model.outputDelayTicks }, { Direct: 0, Fast: 1, Delayed: 2 });
 
   const level = {
     inputs: ['Source'],
@@ -57,6 +131,26 @@ test('propagation delay is the longest output path and counts toward the mission
   assert.equal(overBudget.passedCount, 2);
   assert.equal(overBudget.passed, false);
   assert.equal(overBudget.overBudget, true);
+});
+
+test('feedback and an unwired terminal leave independent output timing available', () => {
+  const graph = circuit(
+    [
+      ['A', 'INPUT'],
+      ['Direct', 'OUTPUT'],
+      ['loop', 'NOT'],
+      ['State', 'OUTPUT'],
+      ['Open', 'OUTPUT'],
+    ],
+    [
+      ['A.out', 'Direct.in0'],
+      ['loop.out', 'loop.in0'],
+      ['loop.out', 'State.in0'],
+    ],
+  );
+  const model = compile(graph);
+  assert.equal(model.diagnostics.feedback, true);
+  assert.deepEqual({ ...model.outputDelayTicks }, { Direct: 0, State: null, Open: null });
 });
 
 test('a switching input reaches outputs after zero, one, or two simulated ticks', () => {
@@ -117,7 +211,7 @@ test('built-in logic blocks match their truth tables', () => {
   }
 });
 
-test('a packaged full adder exposes all five pins and computes sum and carry', () => {
+test('a packaged full adder preserves its pins, output values, and per-pin delays', { timeout: 5000 }, async t => {
   const blueprint = JSON.parse(readFileSync(new URL('../blueprints/full-adder.json', import.meta.url), 'utf8'));
   const selected = new Set(blueprint.nodes.map(node => node.id));
   const chip = packageSelection(blueprint, selected, {});
@@ -126,12 +220,15 @@ test('a packaged full adder exposes all five pins and computes sum and carry', (
 
   const graph = circuit(
     [...chip.inputs.map(pin => [pin.label, 'INPUT']),
+      ['upstream', 'BUF'],
       ['adder', 'custom-adder'],
       ...chip.outputs.map(pin => [pin.label, 'OUTPUT'])],
-    [...chip.inputs.map(pin => [`${pin.label}.out`, `adder.${pin.id}`]),
+    [['A.out', 'upstream.in0'],
+      ...chip.inputs.map(pin => [pin.label === 'A' ? 'upstream.out' : `${pin.label}.out`, `adder.${pin.id}`]),
       ...chip.outputs.map(pin => [`adder.${pin.id}`, `${pin.label}.in0`])],
   );
-  const model = compile(graph, { 'custom-adder': chip });
+  const modules = { 'custom-adder': chip };
+  const model = compile(graph, modules);
   const simulator = new Simulator(model);
   for (let row = 0; row < 8; row++) {
     const A = (row >> 2) & 1;
@@ -143,9 +240,23 @@ test('a packaged full adder exposes all five pins and computes sum and carry', (
     assert.equal(simulator.read(model.outputs.S), total % 2, `sum for ${A}+${B}+${Cin}`);
     assert.equal(simulator.read(model.outputs.Cout), Math.floor(total / 2), `carry for ${A}+${B}+${Cin}`);
   }
+
+  const mission = levels.find(level => level.id === 'full-adder');
+  const result = verify(graph, modules, allowedFor(mission, {}, modules));
+  assert.equal(result.passed, true);
+  assert.equal(result.passedCount, 8);
+  assert.equal(result.propagationDelayTicks, 4);
+
+  const send = connectToSimulator(t);
+  const state = await send({ type: 'load', graph, modules, running: true, frequency: 1 });
+  const [sum, carry] = chip.outputs;
+  assert.deepEqual(state.timing, {
+    terminals: { S: 3, Cout: 4 },
+    chips: { 'custom-adder': { [sum.id]: 2, [carry.id]: 3 } },
+  });
 });
 
-test('the waveform worker reports rising and falling transitions at the expected ticks', { timeout: 5000 }, async t => {
+function connectToSimulator(t) {
   // Adapt browser worker messaging to Node so the test can run without a browser.
   const worker = new Worker(`
     const { parentPort, workerData } = require('node:worker_threads');
@@ -158,15 +269,18 @@ test('the waveform worker reports rising and falling transitions at the expected
   t.after(() => worker.terminate());
 
   const revision = 42;
-  async function send(data) {
+  return async data => {
     const response = once(worker, 'message');
     worker.postMessage({ ...data, revision });
     const [state] = await response;
     assert.equal(state.type, 'state', state.message);
     assert.equal(state.revision, revision);
     return state;
-  }
+  };
+}
 
+test('the waveform worker reports rising and falling transitions at the expected ticks', { timeout: 5000 }, async t => {
+  const send = connectToSimulator(t);
   const initial = await send({ type: 'load', graph: delayCircuit, modules: {}, running: true, frequency: 1 });
   assert.deepEqual(initial.labels, ['Midpoint', 'Source', 'Direct', 'Fast', 'Delayed']);
   assert.deepEqual(initial.history, [

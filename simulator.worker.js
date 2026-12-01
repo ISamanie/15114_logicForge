@@ -1,4 +1,4 @@
-import { compile, Simulator, verify } from './engine.js';
+import { compile, parts, Simulator, verify } from './engine.js';
 
 let model;
 let simulator;
@@ -13,11 +13,21 @@ let lastTime = performance.now();
 let owedEdges = 0;
 let unstable = false;
 
-function state() {
+function state(timing) {
   if (!simulator) return;
   postMessage({ type: 'state', revision, pins: simulator.snapshot(), tick: simulator.tick, labels,
     history: simulator.history, unstable, diagnostics: model.diagnostics, gateCount: model.gateCount,
-    delay: model.diagnostics.feedback ? null : model.propagationDelayTicks });
+    delay: model.diagnostics.feedback ? null : model.propagationDelayTicks, ...(timing && { timing }) });
+}
+
+function measureChipOutputs(graph, modules) {
+  const chips = Object.create(null);
+  for (const { type } of graph.nodes) {
+    if (Object.hasOwn(parts, type) || !Object.hasOwn(modules, type) || Object.hasOwn(chips, type)) continue;
+    // Compile each chip on its own so upstream wiring cannot affect its labels.
+    chips[type] = compile(modules[type], modules).outputDelayTicks;
+  }
+  return chips;
 }
 
 function edge() {
@@ -72,9 +82,12 @@ self.onmessage = ({ data }) => {
       postMessage({ type: 'verification', revision: data.revision, request: data.request, result: verify(data.graph, data.modules, data.level) });
       return;
     }
+    let timing;
     if (data.type === 'load') {
       revision = data.revision;
-      const nextModel = compile(data.graph, data.modules);
+      const modules = data.modules ?? {};
+      const nextModel = compile(data.graph, modules);
+      timing = { terminals: nextModel.outputDelayTicks, chips: measureChipOutputs(data.graph, modules) };
       const watched = [];
       labels = [];
       for (const node of data.graph.nodes.filter(item => ['ANALYZER', 'CLOCK', 'INPUT', 'OUTPUT'].includes(item.type)).sort((a, b) => Number(b.type === 'ANALYZER') - Number(a.type === 'ANALYZER')).slice(0, 24)) {
@@ -115,7 +128,7 @@ self.onmessage = ({ data }) => {
       lastTime = performance.now();
       return;
     }
-    state();
+    state(timing);
   } catch (error) {
     if (data.type === 'load') { model = undefined; simulator = undefined; }
     postMessage({ type: 'error', revision: data.revision, request: data.request, message: error.message });

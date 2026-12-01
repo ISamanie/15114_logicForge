@@ -192,6 +192,13 @@ class Renderer {
 }
 
 function chipGeometry(node, def) {
+  if (def.junction) {
+    const pins = new Map(['out', 'in0'].map(name => {
+      const endpoint = `${node.id}.${name}`;
+      return [endpoint, { endpoint, node, name, side: name === 'out' ? 'out' : 'in', x: node.x, y: node.y, dx: 0, dy: 0 }];
+    }));
+    return { kind: 'node', node, def, pins, visualW: 10, visualH: 10, ...box(node.x, node.y, 28) };
+  }
   const io = ['INPUT', 'OUTPUT', 'CLOCK', 'CONST0', 'CONST1', 'HEX', 'ANALYZER'].includes(node.type);
   const w = def.chip ? 150 : io ? 106 : 120;
   const pinCount = Math.max(def.inputs.length, def.outputs.length);
@@ -218,6 +225,12 @@ export const perpendicular = axis => axis === 'x' ? 'y' : 'x';
 export const wireAxisAt = (first, turns) => turns % 2 ? perpendicular(first) : first;
 const sameLine = (a, b, axis) => Math.abs(a[perpendicular(axis)] - b[perpendicular(axis)]) < 1e-6;
 const waypoint = ([x, y]) => ({ x, y });
+const coordinates = ({ x, y }) => [x, y];
+
+export function translateWire(wire, { x, y }) {
+  const move = ([px, py]) => [px + x, py + y];
+  return { ...wire, waypoints: (wire.waypoints || []).map(move), ...(wire.end && { end: move(wire.end) }) };
+}
 const outputTarget = pin => pin.side === 'out' || pin.node.type === 'OUTPUT';
 
 function referenceWirePoints(from, to, waypoints = []) {
@@ -277,24 +290,49 @@ export function draftSegment(start, draft, pointer, pin, tolerance = 0) {
   return { axis, anchor, corners, target, end: target };
 }
 
+function splitRoute(points, from, to, label) {
+  const corners = [];
+  for (const point of points) {
+    const last = corners.at(-1);
+    if (last && sameLine(last, point, 'x') && sameLine(last, point, 'y')) continue;
+    const prior = corners.at(-2);
+    if (prior && ['x', 'y'].some(axis => sameLine(prior, last, axis) && sameLine(last, point, axis))) corners.pop();
+    corners.push(point);
+  }
+  const axis = sameLine(corners[0], corners[1], 'x') ? 'x' : 'y';
+  return {
+    ...(from && { from }),
+    ...(to && { to }),
+    waypoints: corners.slice(1, -1).map(coordinates),
+    axis,
+    ...((!from || !to) && { end: coordinates(from ? corners.at(-1) : corners[0]) }),
+    ...(label && { label }),
+  };
+}
+
 function segments(points, wire, index) {
   let offset = 0;
   return points.slice(1).flatMap((b, i) => {
     const a = points[i];
     const length = Math.hypot(a.x - b.x, a.y - b.y);
     if (length < .001) return [];
-    const segment = { a, b, wire, index, offset, kind: 'wire', ...bounds(a.x, a.y, b.x, b.y, 5) };
+    const segment = { a, b, wire, index, leg: i, offset, length, kind: 'wire', ...bounds(a.x, a.y, b.x, b.y, 5) };
     offset += length;
     return [segment];
   });
 }
 
 const rgb = color => [1, 3, 5].map(index => parseInt(color.slice(index, index + 2), 16) / 255);
-function distanceTo(p, a, b) {
+function closestPoint(p, a, b) {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const t = clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy), 0, 1);
-  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+  return { x: a.x + t * dx, y: a.y + t * dy };
+}
+
+function distanceTo(p, a, b) {
+  const point = closestPoint(p, a, b);
+  return Math.hypot(p.x - point.x, p.y - point.y);
 }
 
 export class Board {
@@ -378,13 +416,42 @@ export class Board {
     const items = graph.nodes.map(node => chipGeometry(node, part(node.type, modules)));
     this.nodes = new Map(items.map(item => [item.node.id, item]));
     this.pins = new Map(items.flatMap(item => [...item.pins]));
-    graph.wires.forEach((wire, index) => {
-      const from = this.pins.get(wire.from);
-      const to = this.pins.get(wire.to);
-      if (from && to) items.push(...segments(wirePoints(from, to, wire), wire, index));
+    this.wireRoutes = graph.wires.map((wire, index) => {
+      const from = wire.from ? this.pins.get(wire.from) : wire.end && waypoint(wire.end);
+      const to = wire.to ? this.pins.get(wire.to) : wire.end && waypoint(wire.end);
+      if (!from || !to) return [];
+      const route = wirePoints(from, to, wire);
+      if (wire.end) {
+        const tip = wire.from ? to : from;
+        items.push({ kind: 'tip', index, point: tip, ...box(tip.x, tip.y, 12) });
+      }
+      const pieces = segments(route, wire, index);
+      if (wire.label && pieces.length) {
+        const longest = pieces.reduce((best, piece) => piece.length > best.length ? piece : best);
+        longest.label = wire.label;
+      }
+      items.push(...pieces);
+      return route;
     });
     this.tree = new Quadtree(items, extent(items));
     this.invalidate();
+  }
+
+  get wireStart() {
+    return this.draft && (this.draft.start || this.pins.get(this.draft.endpoint));
+  }
+
+  splitWire(segment, pointer, id) {
+    const { wire, index, leg, a, b } = segment;
+    const route = this.wireRoutes[index];
+    const point = closestPoint(pointer, a, b);
+    if ([route[0], route.at(-1)].some(end => Math.hypot(end.x - point.x, end.y - point.y) * this.zoom < 3)) return null;
+    const node = { ...point, id, type: 'JUNCTION' };
+    const wires = [
+      splitRoute([...route.slice(0, leg + 1), point], wire.from, `${id}.in0`, wire.label),
+      splitRoute([point, ...route.slice(leg + 1)], `${id}.out`, wire.to),
+    ];
+    return { index, node, wires };
   }
 
   hit(point, wireTool = false) {
@@ -392,15 +459,17 @@ export class Board {
     const capture = clamp(21 / this.zoom, radius, 84);
     const candidates = this.tree.query(box(point.x, point.y, capture * 2));
     const nodes = candidates.filter(item => item.kind === 'node');
-    const bodies = nodes.reverse().filter(item => Math.abs(item.node.x - point.x) <= item.visualW / 2 && Math.abs(item.node.y - point.y) <= item.visualH / 2);
+    const bodies = nodes.reverse().filter(item => !item.def.junction && Math.abs(item.node.x - point.x) <= item.visualW / 2 && Math.abs(item.node.y - point.y) <= item.visualH / 2);
     const node = bodies.find(item => this.selection.has(item.node.id)) || bodies[0];
-    const wire = candidates.filter(item => item.kind === 'wire').map(item => [item, distanceTo(point, item.a, item.b)]).filter(([, distance]) => distance <= radius * .7).sort((a, b) => a[1] - b[1])[0]?.[0];
-    const start = this.draft && this.pins.get(this.draft.endpoint);
+    const wire = candidates.filter(item => item.kind === 'wire' && item.index !== this.draft?.wireIndex).map(item => [item, distanceTo(point, item.a, item.b)]).filter(([, distance]) => distance <= radius * .7).sort((a, b) => a[1] - b[1])[0]?.[0];
+    const tip = wireTool && !this.draft && candidates.find(item => item.kind === 'tip' && Math.hypot(point.x - item.point.x, point.y - item.point.y) <= radius);
+    const start = this.wireStart;
     const canExpand = start || wireTool || (!node && !wire);
     const pins = [];
     for (const item of nodes) {
       const ledBody = (start || wireTool) && item === node && item.node.type === 'OUTPUT';
       for (const pin of item.pins.values()) {
+        if (item.def.junction && pin.side !== (start?.side === 'out' ? 'in' : 'out')) continue;
         const distance = Math.hypot(point.x - pin.x, point.y - pin.y);
         const targetRadius = outputTarget(pin) && canExpand ? capture : radius;
         if (ledBody || distance <= targetRadius) pins.push({ pin, distance });
@@ -410,7 +479,7 @@ export class Board {
     const precise = pins[0]?.distance <= radius * .65 && pins[0];
     const snap = start && !precise && pins.find(({ pin }) => pin.side !== start.side);
     const pin = (precise || snap || pins[0])?.pin;
-    return { pin, node, wire };
+    return { pin, node, wire, tip };
   }
 
   within(a, b) {
@@ -423,7 +492,7 @@ export class Board {
   }
 
   previewWire(pointer, pin) {
-    const start = this.draft && this.pins.get(this.draft.endpoint);
+    const start = this.wireStart;
     if (!start) return;
     const segment = draftSegment(start, this.draft, pin || pointer, pin, this.snapTolerance(pin));
     if (segment.target) return segment;
@@ -452,7 +521,7 @@ export class Board {
   dragAxes(graph, selection) {
     const locked = new Set();
     for (const wire of graph.wires) {
-      if (!wire.axis || wire.waypoints.length) continue;
+      if (wire.end || !wire.axis || wire.waypoints.length) continue;
       if (selection.has(splitEndpoint(wire.from)[0]) !== selection.has(splitEndpoint(wire.to)[0])) locked.add(perpendicular(wire.axis));
     }
     return locked;
@@ -471,9 +540,14 @@ export class Board {
       const from = changed.get(wire.from);
       const to = changed.get(wire.to);
       if (!from && !to) { wires.push(wire); continue; }
+      if (wire.end) {
+        const pin = from || to;
+        const before = this.pins.get(wire.from ?? wire.to);
+        wires.push(translateWire(wire, { x: pin.x - before.x, y: pin.y - before.y }));
+        continue;
+      }
       if (from && to && translation) {
-        const waypoints = wire.waypoints?.map(([x, y]) => [x + translation.x, y + translation.y]) || [];
-        wires.push({ ...wire, waypoints });
+        wires.push(translateWire(wire, translation));
         continue;
       }
       if (!wire.axis) { wires.push(wire); continue; }
@@ -528,8 +602,8 @@ export class Board {
     for (const item of visible) {
       if (item.kind === 'node') (selected(item) ? foreground : nodes).push(item);
     }
-    const wires = visible.filter(item => item.kind === 'wire');
-    const draft = this.draft && this.pins.get(this.draft.endpoint);
+    const wires = visible.filter(item => item.kind === 'wire' && item.index !== this.draft?.wireIndex);
+    const draft = this.wireStart;
     let preview;
     if (draft && this.pointer) {
       preview = this.previewWire(this.pointer, this.hover?.pin);
@@ -560,6 +634,12 @@ export class Board {
     for (const item of [...nodes, ...foreground, ...ghosts]) {
       const { node, def, w, h, rotation } = item;
       const highlighted = selected(item);
+      if (def.junction) {
+        const signal = this.signals[`${node.id}.out`] ?? -1;
+        ctx.fillStyle = highlighted ? '#eccc86' : colors[signal];
+        ctx.beginPath(); ctx.arc(node.x, node.y, Math.max(3.3 / this.zoom, 4.1), 0, Math.PI * 2); ctx.fill();
+        continue;
+      }
       const active = [...item.pins.keys()].some(endpoint => this.signals[endpoint] === 1);
       if (this.renderer) nodeData.push(node.x, node.y, w, h, ...rgb(scopeInk(node, def)), rotation * 4 + Number(highlighted || node.id === 'preview') * 2 + Number(active));
       else {
@@ -570,6 +650,28 @@ export class Board {
       this.drawChip(item, preview?.target?.endpoint);
     }
     this.renderer?.draw(this, nodeData, wireData, time);
+    for (const { index, point } of visible.filter(item => item.kind === 'tip' && item.index !== this.draft?.wireIndex)) {
+      ctx.fillStyle = '#152211';
+      ctx.strokeStyle = this.wiresSelected.has(index) || this.hover?.tip?.index === index ? '#fff2bd' : '#dcb279';
+      ctx.lineWidth = 1.4 / this.zoom;
+      ctx.beginPath(); ctx.arc(point.x, point.y, 4.2 / this.zoom, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    if (this.zoom >= .4) {
+      ctx.font = `${Math.max(12, 9 / this.zoom)}px Consolas, monospace`;
+      ctx.textBaseline = 'bottom';
+      ctx.lineWidth = 3 / this.zoom;
+      ctx.strokeStyle = '#152211';
+      for (const { a, b, label, index } of wires) {
+        if (!label) continue;
+        const vertical = sameLine(a, b, 'y');
+        const x = (a.x + b.x) / 2 + (vertical ? 5 / this.zoom : 0);
+        const y = (a.y + b.y) / 2 - (vertical ? 0 : 4 / this.zoom);
+        ctx.textAlign = vertical ? 'left' : 'center';
+        ctx.fillStyle = this.wiresSelected.has(index) ? '#fff2bd' : '#deebbf';
+        ctx.strokeText(label, x, y);
+        ctx.fillText(label, x, y);
+      }
+    }
     if (preview) {
       for (const point of preview.corners) {
         ctx.fillStyle = '#ecca86';
@@ -606,7 +708,7 @@ export class Board {
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.font = `${io ? 12 : 10}px ${pixel}`;
       ctx.fillStyle = ink;
-      const label = node.label || def.name;
+      const label = node.displayLabel || node.label || def.name;
       const symbol = this.symbols[gateKind(type)];
       ctx.fillText(label, 0, -h / 2 + 14, w - 17);
       ctx.fillStyle = `${ink}28`;
@@ -668,8 +770,31 @@ export class Board {
       ctx.beginPath(); ctx.moveTo(edge, py); ctx.lineTo(px, py); ctx.stroke();
       ctx.fillStyle = value === 1 ? '#a5dc4d' : '#142012';
       ctx.beginPath(); ctx.arc(px, py, hover ? 6 : 4.4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      if (zoom >= .55) this.drawPinDelay(pin, def);
     }
     ctx.restore();
+  }
+
+  drawPinDelay(pin, def) {
+    const { ctx, zoom, timing } = this;
+    const { side, name, node: { id, type }, px, py } = pin;
+    if (side !== 'out' && type !== 'OUTPUT') return;
+
+    let delay = def.delay ?? 0;
+    if (type === 'OUTPUT') delay = timing?.terminals[id];
+    else if (def.chip) delay = timing?.chips[type]?.[name];
+    if (delay === undefined) return;
+
+    const label = delay === null ? '–' : `${delay}t`;
+    const x = px + (side === 'out' ? 7 : -7);
+    ctx.textAlign = side === 'out' ? 'left' : 'right';
+    ctx.textBaseline = 'bottom';
+    ctx.font = `${Math.max(11, 8 / zoom)}px Consolas, monospace`;
+    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = '#152211';
+    ctx.strokeText(label, x, py - 2);
+    ctx.fillStyle = '#deebbf';
+    ctx.fillText(label, x, py - 2);
   }
 
   drawDigit({ node }) {

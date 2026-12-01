@@ -56,11 +56,22 @@ function normalizeGraph(raw, modules, mapping = {}) {
     const type = Object.hasOwn(mapping, node.type) ? mapping[node.type] : node.type;
     if (!part(type, modules)) throw new Error(`The file is missing the module “${type}”.`);
     const clean = { id: node.id, type, x: node.x, y: node.y, label: label(node.label), ...(type === 'INPUT' ? { value: Number(node.value === 1) } : {}), ...([1, 2, 3].includes(node.rotation) ? { rotation: node.rotation } : {}) };
+    const displayLabel = label(node.displayLabel);
+    if (displayLabel) clean.displayLabel = displayLabel;
     seen.set(node.id, clean);
     return clean;
   });
   const wires = raw.wires.map(wire => {
-    if (typeof wire?.from !== 'string' || typeof wire.to !== 'string') throw new Error('The file contains an invalid wire.');
+    if (!wire) throw new Error('The file contains an invalid wire.');
+    const hasSource = typeof wire.from === 'string';
+    const hasSink = typeof wire.to === 'string';
+    const open = hasSource !== hasSink;
+    const axis = ['x', 'y'].includes(wire.axis) ? wire.axis : undefined;
+    if ((!hasSource && wire.from != null) || (!hasSink && wire.to != null)
+      || (!hasSource && !hasSink) || (!open && wire.end != null)
+      || (open && (!axis || !Array.isArray(wire.end) || wire.end.length !== 2 || !wire.end.every(coord)))) {
+      throw new Error('The file contains an invalid wire.');
+    }
     const endpoint = (reference, direction) => {
       const [id, pin] = splitEndpoint(reference);
       const def = part(seen.get(id)?.type, modules);
@@ -70,7 +81,15 @@ function normalizeGraph(raw, modules, mapping = {}) {
     };
     const waypoints = wire.waypoints || [];
     if (!Array.isArray(waypoints) || waypoints.length > 1000 || waypoints.some(point => !Array.isArray(point) || point.length !== 2 || !point.every(coord))) throw new Error('The file contains invalid wire waypoints.');
-    return { from: endpoint(wire.from, 'outputs'), to: endpoint(wire.to, 'inputs'), waypoints, ...(['x', 'y'].includes(wire.axis) ? { axis: wire.axis } : {}) };
+    const name = label(wire.label);
+    return {
+      ...(hasSource && { from: endpoint(wire.from, 'outputs') }),
+      ...(hasSink && { to: endpoint(wire.to, 'inputs') }),
+      waypoints,
+      ...(axis && { axis }),
+      ...(open && { end: wire.end }),
+      ...(name && { label: name }),
+    };
   });
   return { nodes, wires };
 }

@@ -25,3 +25,19 @@ The truth table should not record past input combinations, it should only show t
 
 the search bar for components got removed in the ui change iteration, add it back on the block that has the component heading
 
+add small text next to the output pin with the propogation delay of that pin, this means for custom ics with different outputs each must have their own propogation delay.
+
+The wording of this hint for the parrallel prefix adder is unclear, "Combine adjacent groups using Ghigh OR (Phigh AND Glow) and Phigh AND Plow." change it to clearly communicate what is being computed with these two logical functions and how they connect to the system.
+
+Allow for wires to be left floating if users type enter
+ 
+Allow for wires to be named, for better organization/readability
+
+get rid of the name wire box instead allow wires to be renamed by double clicking
+
+Allow wires to branch(ie if the user clicks a wire at a mid point, split it and allow the signal to propogate to both endpoints.)
+
+Allow for input/outpit switches/leds to be renamed via double click
+
+allow custom ics to be used in campaign missions
+

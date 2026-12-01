@@ -1,6 +1,6 @@
 import { clamp, compile, part, parts, splitEndpoint, uid } from './engine.js';
 import { allowedFor, levels, moduleFor, packageSelection, starter, tiers } from './circuits.js';
-import { Board, wireAxisAt } from './board.js';
+import { Board, translateWire, wireAxisAt } from './board.js';
 import { icon, partIcon } from './icons.js';
 import { dependencies, download, loadState, prepareImport, saveState } from './storage.js';
 
@@ -50,6 +50,7 @@ let running = true;
 let tool = 'select';
 let placing;
 let gesture;
+const inputClicks = new Map();
 let clipboard;
 let space = false;
 let saveRevision = 0;
@@ -57,7 +58,8 @@ let toastTimer;
 let dialogKind;
 let waveform = { zoom: 1, cursor: 1, frozen: null };
 
-const allModules = () => ({ ...overrides, ...earned, ...(mode === 'sandbox' ? custom : {}) });
+const allModules = () => ({ ...overrides, ...earned, ...custom });
+const missionRules = () => allowedFor(level, earned, custom);
 
 async function blueprint(id) {
   if (catalogs.has(id)) return catalogs.get(id);
@@ -108,12 +110,16 @@ function rememberGraph() {
   if (!chipEdit) graphs[keyFor()] = graph;
 }
 
-function setGraph(next, { undo = true, fit = false } = {}) {
+function setGraph(next, { undo = true, fit = false, selectedWire } = {}) {
   if (undo) storeUndo(graph);
   graph = next;
   rememberGraph();
   board.selection = new Set([...board.selection].filter(id => graph.nodes.some(node => node.id === id)));
   board.wiresSelected.clear();
+  if (selectedWire !== undefined) {
+    board.selection.clear();
+    board.wiresSelected.add(selectedWire);
+  }
   board.draft = null;
   board.setGraph(graph, allModules());
   if (fit) board.fit(1.18);
@@ -128,6 +134,7 @@ function sendGraph() {
   pending = 0;
   latestState = null;
   board.signals = {};
+  board.timing = null;
   worker.postMessage({ type: 'load', revision, graph, modules: allModules(), running, frequency });
   renderMetrics();
   updateInspector();
@@ -190,8 +197,8 @@ function syncTools() {
   $('#box-tool').setAttribute('aria-pressed', String(tool === 'box'));
   let message = '';
   if (placing) message = `Click the grid to place ${part(placing, allModules()).name}.`;
-  else if (board.draft) message = 'Click a terminal to finish the wire. Click the grid to add an intermediate corner.';
-  else if (tool === 'wire') message = 'Choose a pin to start a wire.';
+  else if (board.draft) message = 'Click a pin to connect, the grid to turn, or press Enter to leave the end open.';
+  else if (tool === 'wire') message = 'Click a pin to start, a wire to branch, or an open end to continue.';
   else if (tool === 'box') message = 'Drag a box around blocks, then drag any selected block to move the group.';
   $('#tool-message').textContent = message;
   $('#tool-message').hidden = !$('#tool-message').textContent;
@@ -229,7 +236,7 @@ function renderHeading() {
 function renderPalette() {
   const terms = $('#component-search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const modules = allModules();
-  const available = mode === 'campaign' ? allowedFor(level, earned).allowed : ['INPUT', 'OUTPUT', 'NAND', 'NOR', ...['NOT', 'AND', 'OR', 'XOR', 'XNOR'].filter(type => earned[`earned-${type.toLowerCase()}`]), 'BUF', 'CLOCK', 'CONST0', 'CONST1', 'HEX', 'ANALYZER', ...Object.keys(earned), ...Object.keys(custom)];
+  const available = mode === 'campaign' ? missionRules().allowed : ['INPUT', 'OUTPUT', 'NAND', 'NOR', ...['NOT', 'AND', 'OR', 'XOR', 'XNOR'].filter(type => earned[`earned-${type.toLowerCase()}`]), 'BUF', 'CLOCK', 'CONST0', 'CONST1', 'HEX', 'ANALYZER', ...Object.keys(earned), ...Object.keys(custom)];
   const groups = [
     ['Input / output', available.filter(type => ['INPUT', 'OUTPUT'].includes(type))],
     ['Logic gates', available.filter(type => parts[type]?.delay)],
@@ -277,7 +284,9 @@ function renderToolbar() {
   $('#paste').disabled = !clipboard;
   const selected = graph.nodes.some(node => !node.fixed && board.selection.has(node.id)) || board.wiresSelected.size > 0;
   $('#delete').disabled = !selected;
-  const rename = action('label-node', 'Rename', null, 'secondary', board.selection.size !== 1);
+  const componentSelected = board.selection.size === 1
+    && graph.nodes.some(node => node.type !== 'JUNCTION' && board.selection.has(node.id));
+  const rename = action('label-node', 'Rename', null, 'secondary', !componentSelected);
   const packageAction = chipEdit
     ? action('package', 'Save changes', 'check', 'primary', !graph.nodes.length) + action('cancel-chip-edit', 'Cancel')
     : action('package', 'Make chip', 'chip', 'secondary', !graph.nodes.length);
@@ -404,7 +413,7 @@ function runTests() {
   if (pending || mode !== 'campaign') return;
   latestTest = null;
   pending = ++request;
-  post('verify', { request: pending, level: allowedFor(level, earned), graph, modules: allModules() });
+  post('verify', { request: pending, level: missionRules(), graph, modules: allModules() });
   updateInspector();
 }
 
@@ -413,6 +422,7 @@ worker.onmessage = ({ data }) => {
   if (data.type === 'state') {
     latestState = data;
     board.signals = data.pins;
+    if (data.timing) board.timing = data.timing;
     board.invalidate();
     renderMetrics();
     updateInspector();
@@ -477,9 +487,49 @@ function toggleInput(node) {
   persist();
 }
 
+function cancelInputClick(id) {
+  clearTimeout(inputClicks.get(id));
+  inputClicks.delete(id);
+}
+
+function clickInput(node) {
+  if (inputClicks.has(node.id)) {
+    cancelInputClick(node.id);
+    return;
+  }
+  const clickedRevision = revision;
+  inputClicks.set(node.id, setTimeout(() => {
+    inputClicks.delete(node.id);
+    if (revision !== clickedRevision) return;
+    const current = graph.nodes.find(item => item.id === node.id);
+    if (current) toggleInput(current);
+  }, 325));
+}
+
 function startWire(pin) {
   board.draft = { endpoint: pin.endpoint, waypoints: [] };
   board.pointer = pin;
+  board.hover = null;
+  syncTools();
+}
+
+function startBranch(branch) {
+  const { node } = branch;
+  const start = { x: node.x, y: node.y, endpoint: `${node.id}.out`, side: 'out', dx: 0, dy: 0 };
+  board.draft = { endpoint: start.endpoint, start, waypoints: [], branch };
+  board.pointer = start;
+  board.hover = null;
+  syncTools();
+}
+
+function resumeWire(index) {
+  const wire = graph.wires[index];
+  const endpoint = wire.from ?? wire.to;
+  const forward = Boolean(wire.from);
+  const waypoints = forward ? [...wire.waypoints] : [...wire.waypoints].reverse();
+  const axis = forward ? wire.axis : wireAxisAt(wire.axis, waypoints.length);
+  board.draft = { endpoint, waypoints, axis, wireIndex: index };
+  board.pointer = { x: wire.end[0], y: wire.end[1] };
   board.hover = null;
   syncTools();
 }
@@ -491,29 +541,68 @@ function addCorner(point) {
   board.draft.waypoints.push([segment.end.x, segment.end.y]);
 }
 
-function connectWire(pin) {
-  const old = board.pins.get(board.draft?.endpoint);
-  if (!old) { startWire(pin); return; }
-  if (pin.endpoint === old.endpoint) { board.draft = null; syncTools(); return; }
-  if (pin.side === old.side) { toast(`Choose an ${old.side === 'out' ? 'input' : 'output'} pin.`); return; }
-  const segment = board.previewWire(pin, pin);
-  const from = old.side === 'out' ? old.endpoint : pin.endpoint;
-  const to = old.side === 'in' ? old.endpoint : pin.endpoint;
-  const forward = old.side === 'out';
+function commitWire(segment, target) {
+  const start = board.wireStart;
+  const { wireIndex, branch } = board.draft;
+  const forward = start.side === 'out';
+  const from = forward ? start.endpoint : target?.endpoint;
+  const to = forward ? target?.endpoint : start.endpoint;
+  if (target && graph.wires.some(wire => wire.from === from && wire.to === to)) {
+    board.draft = null;
+    toast('Those pins are already connected.');
+    syncTools();
+    return;
+  }
   const waypoints = segment.corners.map(({ x, y }) => [x, y]);
   if (!forward) waypoints.reverse();
   const firstAxis = board.draft.axis || segment.axis;
   const axis = forward ? firstAxis : wireAxisAt(firstAxis, waypoints.length);
-  const route = { from, to, waypoints, axis };
-  if (!graph.wires.some(wire => wire.from === from && wire.to === to)) setGraph({ ...graph, wires: [...graph.wires, route] });
-  else { board.draft = null; toast('Those pins are already connected.'); }
-  syncTools();
+  const label = graph.wires[wireIndex]?.label;
+  const route = {
+    ...(from && { from }),
+    ...(to && { to }),
+    waypoints,
+    axis,
+    ...(!target && { end: [segment.end.x, segment.end.y] }),
+    ...(label && { label }),
+  };
+  const wires = graph.wires.flatMap((wire, index) => {
+    if (branch?.index === index) return branch.wires;
+    return wireIndex === index ? [] : [wire];
+  });
+  const nodes = branch ? [...graph.nodes, branch.node] : graph.nodes;
+  setGraph({ ...graph, nodes, wires: [...wires, route] }, { selectedWire: wires.length });
+}
+
+function connectWire(pin) {
+  const start = board.wireStart;
+  if (!start) { startWire(pin); return; }
+  if (pin.endpoint === start.endpoint) { board.draft = null; syncTools(); return; }
+  if (pin.side === start.side) { toast(`Choose an ${start.side === 'out' ? 'input' : 'output'} pin.`); return; }
+  commitWire(board.previewWire(pin, pin), pin);
+}
+
+function leaveWireOpen() {
+  let segment = board.previewWire(board.pointer);
+  if (!segment) return;
+  if (Math.hypot(segment.end.x - segment.anchor.x, segment.end.y - segment.anchor.y) * board.zoom < 3) {
+    if (!segment.corners.length) {
+      toast('Move the pointer away from the pin to place an open end.');
+      return;
+    }
+    segment = { ...segment, end: segment.corners.at(-1), corners: segment.corners.slice(0, -1) };
+  }
+  commitWire(segment);
 }
 
 function deleteSelection() {
   const remove = new Set(graph.nodes.filter(node => !node.fixed && board.selection.has(node.id)).map(node => node.id));
   if (!remove.size && !board.wiresSelected.size) return;
-  setGraph({ nodes: graph.nodes.filter(node => !remove.has(node.id)), wires: graph.wires.filter((wire, index) => !board.wiresSelected.has(index) && !remove.has(splitEndpoint(wire.from)[0]) && !remove.has(splitEndpoint(wire.to)[0])) });
+  const wires = graph.wires.filter((wire, index) => !board.wiresSelected.has(index)
+    && !remove.has(splitEndpoint(wire.from)[0]) && !remove.has(splitEndpoint(wire.to)[0]));
+  const connected = new Set(wires.flatMap(wire => [splitEndpoint(wire.from)[0], splitEndpoint(wire.to)[0]]));
+  const nodes = graph.nodes.filter(node => !remove.has(node.id) && (node.type !== 'JUNCTION' || connected.has(node.id)));
+  setGraph({ nodes, wires });
 }
 
 function rotateSelection() {
@@ -534,18 +623,30 @@ function copySelection() {
   const inside = endpoint => board.selection.has(splitEndpoint(endpoint)[0]);
   clipboard = structuredClone({
     nodes: graph.nodes.filter(node => board.selection.has(node.id)),
-    wires: graph.wires.filter(wire => inside(wire.from) && inside(wire.to)),
+    wires: graph.wires.filter(wire => (!wire.from || inside(wire.from)) && (!wire.to || inside(wire.to))),
     pastes: 0,
   });
   renderToolbar();
   toast(`Copied ${clipboard.nodes.length} ${clipboard.nodes.length === 1 ? 'block' : 'blocks'}.`);
 }
 
+function relocateWires(wires, ids, shift) {
+  const endpoint = reference => {
+    const [id, pin] = splitEndpoint(reference);
+    return pin ? `${ids.get(id)}.${pin}` : ids.get(id);
+  };
+  return wires.map(wire => ({
+    ...translateWire(wire, shift),
+    ...(wire.from && { from: endpoint(wire.from) }),
+    ...(wire.to && { to: endpoint(wire.to) }),
+  }));
+}
+
 function pasteSelection() {
   if (!clipboard) return;
-  const allowed = mode === 'campaign' ? new Set(allowedFor(level, earned).allowed) : null;
+  const allowed = mode === 'campaign' ? new Set(missionRules().allowed) : null;
   const library = allModules();
-  if (clipboard.nodes.some(node => !part(node.type, library) || (allowed && !allowed.has(node.type)))) {
+  if (clipboard.nodes.some(node => !part(node.type, library) || (allowed && node.type !== 'JUNCTION' && !allowed.has(node.type)))) {
     toast('Some copied components are unavailable in this workspace.');
     return;
   }
@@ -564,11 +665,7 @@ function pasteSelection() {
     const label = taken ? uniqueLabel(node.type, nodes) ?? node.label : node.label;
     nodes.push({ ...node, id, label, x: node.x + shift.x, y: node.y + shift.y, fixed: false });
   }
-  const endpoint = reference => {
-    const [id, pin] = splitEndpoint(reference);
-    return pin ? `${ids.get(id)}.${pin}` : ids.get(id);
-  };
-  const wires = clipboard.wires.map(wire => ({ ...wire, from: endpoint(wire.from), to: endpoint(wire.to), waypoints: (wire.waypoints || []).map(([x, y]) => [x + shift.x, y + shift.y]) }));
+  const wires = relocateWires(clipboard.wires, ids, shift);
   board.selection = new Set(ids.values());
   selectTool('select');
   setGraph({ nodes, wires: [...graph.wires, ...wires] });
@@ -610,6 +707,11 @@ stage.addEventListener('pointerdown', event => {
     board.invalidate();
     return;
   }
+  if (hit.tip) {
+    gesture.kind = 'wire-start';
+    resumeWire(hit.tip.index);
+    return;
+  }
   if (hit.pin) {
     gesture.kind = 'pin';
     gesture.wasDraft = Boolean(board.draft);
@@ -617,6 +719,14 @@ stage.addEventListener('pointerdown', event => {
     return;
   }
   if (board.draft) { gesture.kind = 'route'; return; }
+  if (tool === 'wire' && hit.wire && !hit.node) {
+    const branch = board.splitWire(hit.wire, point, uid());
+    if (branch) {
+      gesture.kind = 'wire-start';
+      startBranch(branch);
+      return;
+    }
+  }
   selectHit(hit, event.shiftKey);
   if (hit.node && tool === 'select' && board.selection.has(hit.node.node.id)) {
     gesture.kind = 'node';
@@ -659,9 +769,15 @@ stage.addEventListener('pointerup', event => {
   const hit = board.hit(point, tool === 'wire');
   if (finished.kind === 'place') addComponent(placing, point, event.shiftKey);
   if (finished.kind === 'pin' && hit.pin && (finished.wasDraft || hit.pin.endpoint !== finished.hit.pin.endpoint)) connectWire(hit.pin);
+  if (finished.kind === 'wire-start' && finished.moved && hit.pin) connectWire(hit.pin);
   if (finished.kind === 'route' && !finished.moved) {
+    const branch = hit.wire && !hit.pin && board.wireStart?.side === 'in' ? board.splitWire(hit.wire, point, uid()) : null;
     if (hit.pin) connectWire(hit.pin);
-    else addCorner(point);
+    else if (branch) {
+      board.draft.branch = branch;
+      const { id, x, y } = branch.node;
+      connectWire({ x, y, endpoint: `${id}.out`, side: 'out', dx: 0, dy: 0 });
+    } else addCorner(point);
   }
   if (finished.kind === 'node') {
     if (finished.moved) {
@@ -671,7 +787,7 @@ stage.addEventListener('pointerup', event => {
         persist(); renderToolbar();
       }
       if (finished.blocked) toast('Select both ends of a straight wire to move it off its axis.');
-    } else if (finished.hit.node.node.type === 'INPUT' && !event.shiftKey) toggleInput(finished.hit.node.node);
+    } else if (finished.hit.node.node.type === 'INPUT' && !event.shiftKey) clickInput(finished.hit.node.node);
   }
   if (finished.kind === 'marquee') {
     if (finished.moved) for (const id of board.within(finished.point, point)) board.selection.add(id);
@@ -680,6 +796,21 @@ stage.addEventListener('pointerup', event => {
     renderToolbar();
   }
   board.invalidate();
+});
+
+stage.addEventListener('dblclick', event => {
+  if (tool !== 'select' || board.draft || event.shiftKey || event.target.closest('button')) return;
+  const hit = board.hit(board.world(board.fromEvent(event)));
+  const node = hit.node?.node;
+  if (hit.pin) return;
+  if (['INPUT', 'OUTPUT'].includes(node?.type)) {
+    event.preventDefault();
+    cancelInputClick(node.id);
+    renameComponent(node);
+  } else if (!node && hit.wire) {
+    event.preventDefault();
+    renameWire(hit.wire.index);
+  }
 });
 
 stage.addEventListener('pointercancel', () => {
@@ -734,9 +865,9 @@ function showGuide(tab = 'logic') {
   const buttons = `<div class="dialog-tabs" role="tablist">${tabs.map(([id, label]) => `<button class="secondary" role="tab" aria-selected="${tab === id}" data-guide="${id}">${label}</button>`).join('')}</div>`;
   const rule = (title, equation, copy) => `<article class="guide-card"><h3>${title}</h3><code>${equation}</code><p>${copy}</p></article>`;
   let contents;
-  if (tab === 'logic') contents = `<div class="guide-grid">${rule('De Morgan · NAND', '¬(A ∧ B) = ¬A ∨ ¬B', 'A NAND outputs LOW only when both inputs are HIGH.')}${rule('De Morgan · NOR', '¬(A ∨ B) = ¬A ∧ ¬B', 'A NOR outputs HIGH only when both inputs are LOW.')}${rule('Identity & complement', 'A ∧ 1 = A<br>A ∨ 0 = A<br>A ∧ ¬A = 0<br>A ∨ ¬A = 1', 'A neutral input leaves the other bit unchanged.')}${rule('Inversion', 'A NAND A = ¬A<br>A NOR A = ¬A', 'Tie both inputs to the same signal to build an inverter.')}</div><p><kbd>W</kbd> Start at a pin. Click the grid to add intermediate corners. Click a terminal to finish with a 90° turn if needed.</p><p><kbd>B</kbd> or <kbd>Shift</kbd> + drag to box select. Drag a selected block to move the group. <kbd>Ctrl+C</kbd> copies it and <kbd>Ctrl+V</kbd> pastes it.</p><p><kbd>V</kbd> Select · <kbd>R</kbd> Rotate · <kbd>Space</kbd> + drag to pan · <kbd>Delete</kbd> Delete selection.</p>`;
+  if (tab === 'logic') contents = `<div class="guide-grid">${rule('De Morgan · NAND', '¬(A ∧ B) = ¬A ∨ ¬B', 'A NAND outputs LOW only when both inputs are HIGH.')}${rule('De Morgan · NOR', '¬(A ∨ B) = ¬A ∧ ¬B', 'A NOR outputs HIGH only when both inputs are LOW.')}${rule('Identity & complement', 'A ∧ 1 = A<br>A ∨ 0 = A<br>A ∧ ¬A = 0<br>A ∨ ¬A = 1', 'A neutral input leaves the other bit unchanged.')}${rule('Inversion', 'A NAND A = ¬A<br>A NOR A = ¬A', 'Tie both inputs to the same signal to build an inverter.')}</div><p><kbd>W</kbd> Wire mode. Click a pin to start, a wire to branch, or an open tip to resume. Click the grid to set a corner. Press <kbd>Enter</kbd> to leave the tip open.</p><p>In Select mode, double-click a wire, input switch, or output LED to rename it.</p><p><kbd>B</kbd> or <kbd>Shift</kbd> + drag to box select. Drag a selected block to move the group. <kbd>Ctrl+C</kbd> copies it and <kbd>Ctrl+V</kbd> pastes it.</p><p><kbd>V</kbd> Select · <kbd>R</kbd> Rotate · <kbd>Space</kbd> + drag to pan · <kbd>Delete</kbd> Delete selection.</p>`;
   if (tab === 'truth') contents = mode === 'campaign' ? `<div class="truth-scroll">${truthTable(levelRows(), level.inputs.length > 6)}</div><div class="dialog-buttons">${action('truth-full', 'Open live table', 'table')}</div>` : '<p>Open a campaign mission to compare a circuit against its complete truth table.</p>';
-  if (tab === 'wave') contents = `${rule('Propagation delay', 'Input ─┐   ┌──<br>Output ──┐   ┌', 'Each primitive gate takes one simulated tick. The longest path determines a combinational circuit’s delay.')}<div class="dialog-buttons">${action('waveform', 'Open waveform viewer', 'pulse')}</div>`;
+  if (tab === 'wave') contents = `${rule('Propagation delay', 'Input ─┐   ┌──<br>Output ──┐   ┌', 'Each primitive gate takes one simulated tick. A chip output shows its longest internal path in ticks. An output LED shows the longest path to that LED. A dash indicates that no static delay is available.')}<div class="dialog-buttons">${action('waveform', 'Open waveform viewer', 'pulse')}</div>`;
   if (tab === 'pins') {
     const modules = Object.values(allModules());
     contents = modules.length ? `<div class="guide-grid">${modules.map(module => `<article class="guide-card"><h3>${escape(module.name)}</h3><p>${module.inputs.length} inputs · ${module.outputs.length} outputs</p><button class="secondary" data-pinout="${escape(module.moduleId)}">View pinout</button></article>`).join('')}</div>` : '<p>Verify a mission to unlock its circuit. Its input and output pinout will appear here.</p>';
@@ -818,15 +949,20 @@ function saveChipEdit(original, updated) {
   if (savedChipCircuits(id).some(usesRemovedPin)) throw new Error('Disconnect the pins in use before removing them from this chip.');
 
   const library = { ...allModules(), [id]: updated };
-  const replacements = {};
-  for (const chip of [updated, ...Object.values(custom).filter(chip => chip !== original && dependencies(chip, library).some(module => module.moduleId === id))]) {
+  const updatedCustom = { ...custom };
+  const updatedEarned = { ...earned };
+  const dependents = [...Object.values(custom), ...Object.values(earned)]
+    .filter(chip => chip !== original && dependencies(chip, library).some(module => module.moduleId === id));
+  for (const chip of [updated, ...dependents]) {
     const model = compile(chip, library);
-    replacements[chip.moduleId] = {
+    const destination = Object.hasOwn(earned, chip.moduleId) ? updatedEarned : updatedCustom;
+    destination[chip.moduleId] = {
       ...chip,
       metrics: { gateCount: model.gateCount, propagationDelayTicks: model.diagnostics.feedback ? null : model.propagationDelayTicks },
     };
   }
-  custom = { ...custom, ...replacements };
+  custom = updatedCustom;
+  earned = updatedEarned;
   pruneChipUndo(usesRemovedPin);
 }
 
@@ -945,12 +1081,8 @@ async function spawnBlueprint(id) {
     const left = reference.nodes.reduce((min, node) => Math.min(min, node.x), Infinity);
     const offset = old.nodes.length ? right + 245 - left : 0;
     const ids = new Map(reference.nodes.map(node => [node.id, uid()]));
-    const endpoint = value => {
-      const [oldId, pin] = splitEndpoint(value);
-      return `${ids.get(oldId)}.${pin}`;
-    };
     const nodes = reference.nodes.map(node => ({ ...node, id: ids.get(node.id), x: node.x + offset }));
-    const wires = reference.wires.map(wire => ({ ...wire, from: endpoint(wire.from), to: endpoint(wire.to), waypoints: wire.waypoints.map(([x, y]) => [x + offset, y]) }));
+    const wires = relocateWires(reference.wires, ids, { x: offset, y: 0 });
     board.selection.clear();
     setGraph({ nodes: [...old.nodes, ...nodes], wires: [...old.wires, ...wires] }, { fit: true });
     dialog.close();
@@ -1057,18 +1189,42 @@ function makeChip() {
   } catch (error) { toast(error.message); }
 }
 
-function renameNode() {
-  const node = graph.nodes.find(item => board.selection.has(item.id));
-  if (!node || board.selection.size !== 1) return;
-  dialogOpen('rename', 'Rename component', `<form id="rename-form"><label class="field">Label<input class="input" id="new-node-label" value="${escape(node.label || part(node.type, allModules()).name)}" maxlength="50" required></label><div class="dialog-buttons" style="margin-top:14px"><button class="primary" type="submit">Save label</button></div></form>`);
+function editLabel(title, current, save, required = true, help = '') {
+  dialogOpen('rename', title, `<form id="rename-form"><label class="field">Label<input class="input" id="new-label" value="${escape(current)}" maxlength="50" ${required ? 'required' : ''}></label>${help ? `<p>${help}</p>` : ''}<div class="dialog-buttons" style="margin-top:14px"><button class="primary" type="submit">Save label</button></div></form>`);
   $('#rename-form').addEventListener('submit', event => {
     event.preventDefault();
-    const label = $('#new-node-label').value.trim();
-    if (!label) return;
-    setGraph({ ...graph, nodes: graph.nodes.map(item => item.id === node.id ? { ...item, label } : item) });
+    const label = $('#new-label').value.trim();
+    if (required && !label) return;
+    save(label);
     dialog.close();
   });
-  $('#new-node-label').select();
+  $('#new-label').select();
+}
+
+function renameComponent(node) {
+  const displayOnly = mode === 'campaign' && node.fixed;
+  const current = node.displayLabel || node.label || part(node.type, allModules()).name;
+  editLabel('Rename component', current, label => {
+    const nodes = graph.nodes.map(item => {
+      if (item.id !== node.id) return item;
+      if (displayOnly) return { ...item, displayLabel: label };
+      return { ...item, label, displayLabel: undefined };
+    });
+    setGraph({ ...graph, nodes });
+  }, true, displayOnly ? `Mission tests use the pin name ${escape(node.label)}.` : '');
+}
+
+function renameWire(index) {
+  const wire = graph.wires[index];
+  editLabel('Rename wire', wire.label || '', label => {
+    const wires = graph.wires.map((item, i) => i === index ? { ...item, label: label || undefined } : item);
+    setGraph({ ...graph, wires }, { selectedWire: index });
+  }, false);
+}
+
+function renameSelection() {
+  const node = graph.nodes.find(item => board.selection.has(item.id));
+  if (mode === 'sandbox' && board.selection.size === 1 && node && node.type !== 'JUNCTION') renameComponent(node);
 }
 
 function exportWorkspace() {
@@ -1142,7 +1298,7 @@ document.addEventListener('click', event => {
     case 'blueprints-nav': showBlueprints(); break;
     case 'import': $('#import-file').click(); break;
     case 'export': exportWorkspace(); break;
-    case 'label-node': renameNode(); break;
+    case 'label-node': renameSelection(); break;
     case 'package': makeChip(); break;
     case 'cancel-chip-edit': cancelChipEdit(); break;
     case 'discard-chip': dialog.close(); finishChipEdit(); break;
@@ -1192,6 +1348,7 @@ document.addEventListener('keydown', event => {
   else if (!command && key === 'b') selectTool('box');
   else if (!command && key === 'w') selectTool('wire');
   else if (!command && key === 'r') rotateSelection();
+  else if (!command && key === 'enter' && board.draft && !gesture) { event.preventDefault(); leaveWireOpen(); }
   else if (key === 'escape') selectTool('select');
   else if (key === 'delete' || key === 'backspace') { event.preventDefault(); deleteSelection(); }
   else if (key === ' ' && event.target === stage) { event.preventDefault(); space = true; syncTools(); }
