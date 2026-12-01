@@ -1,5 +1,6 @@
 export const UNKNOWN = -1;
 export const CONFLICT = -2;
+export const MAX_CLOCK_CYCLES = 32;
 export const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 export const uid = () => crypto.randomUUID();
 
@@ -190,13 +191,14 @@ export function logic(type, a, b) {
 }
 
 export class Simulator {
-  constructor(model, watched = []) {
+  constructor(model, watched = [], historyLimit = 256) {
     this.model = model;
     this.values = new Int8Array(model.elements.length).fill(UNKNOWN);
     this.pending = new Map();
     this.desired = new Int8Array(model.elements.length).fill(UNKNOWN);
     this.version = new Uint32Array(model.elements.length);
     this.watched = watched;
+    this.historyLimit = historyLimit;
     this.history = [];
     this.tick = 0;
     for (const [index, element] of model.elements.entries()) {
@@ -217,7 +219,7 @@ export class Simulator {
     if (!force && last && values.every((value, index) => value === last.values[index])) return;
     if (last?.tick === this.tick) last.values = values;
     else this.history.push({ tick: this.tick, values });
-    if (this.history.length > 256) this.history.shift();
+    if (this.history.length > this.historyLimit) this.history.shift();
   }
 
   evaluate(index) {

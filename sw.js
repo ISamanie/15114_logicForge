@@ -1,4 +1,4 @@
-const CACHE = 'logicforge-oscilloscope-v11';
+const CACHE = 'logicforge-oscilloscope-v12';
 const assets = ['./index.html', './style.css', './app.js', './engine.js', './board.js', './circuits.js', './storage.js', './icons.js', './simulator.worker.js', './favicon.svg', './fonts/PressStart2P-Regular.ttf', './fonts/OFL-PressStart2P.txt', './blueprints/catalog.json'];
 
 self.addEventListener('install', event => {

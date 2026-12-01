@@ -1,4 +1,4 @@
-import { compile, parts, Simulator, verify } from './engine.js';
+import { compile, MAX_CLOCK_CYCLES, parts, Simulator, verify } from './engine.js';
 
 let model;
 let simulator;
@@ -28,6 +28,67 @@ function measureChipOutputs(graph, modules) {
     chips[type] = compile(modules[type], modules).outputDelayTicks;
   }
   return chips;
+}
+
+function traceSignals(graph, model, exclude) {
+  return graph.nodes
+    .filter(node => node.id !== exclude && ['ANALYZER', 'CLOCK', 'INPUT', 'OUTPUT'].includes(node.type))
+    .sort((a, b) => Number(b.type === 'ANALYZER') - Number(a.type === 'ANALYZER'))
+    .slice(0, 24)
+    .map((node, i) => {
+      const pin = node.type === 'CLOCK' || node.type === 'INPUT' ? 'out' : 'in0';
+      return {
+        index: model.pins[`${node.id}.${pin}`],
+        label: node.displayLabel || node.label || `${node.type === 'ANALYZER' ? 'Probe' : 'Clock'} ${i + 1}`,
+      };
+    });
+}
+
+const clockHalfPeriod = model => Math.max(64, model.propagationDelayTicks + 4);
+
+function captureClockProgram(graph, modules, { clock, cycles, rows }) {
+  if (!Number.isInteger(cycles) || cycles < 1 || cycles > MAX_CLOCK_CYCLES) {
+    throw new Error(`Choose between 1 and ${MAX_CLOCK_CYCLES} clock cycles.`);
+  }
+  const captureModel = compile(graph, modules);
+  const inputs = new Map(graph.nodes.filter(node => node.type === 'INPUT').map(node => [node.id, node]));
+  const clockNode = clock ? inputs.get(clock) : graph.nodes.find(node => node.type === 'CLOCK');
+  if (clock && !clockNode) throw new Error('Choose an input switch that is still in the circuit.');
+
+  let clockIndex = clockNode ? captureModel.pins[`${clockNode.id}.out`] : captureModel.clocks[0];
+  const clockLabel = clockNode?.displayLabel || clockNode?.label || (clockIndex === undefined ? 'Reference clock' : 'Clock');
+  const referenceClock = clockIndex === undefined;
+  if (referenceClock) {
+    // A reference clock provides a time base even when the graph has no clock wiring.
+    clockIndex = captureModel.elements.length;
+    captureModel.elements.push({ type: 'CLOCK', initial: 0, delay: 0 });
+    captureModel.dependents.push([]);
+  }
+  const clocks = new Set([...captureModel.clocks, clockIndex]);
+  const traces = [{ label: clockLabel, index: clockIndex }, ...traceSignals(graph, captureModel, clockNode?.id).slice(0, 23)];
+  const capture = new Simulator(captureModel, traces.map(trace => trace.index), 4096);
+  const halfPeriod = clockHalfPeriod(captureModel);
+  for (let edgeNumber = 0; edgeNumber <= cycles * 2; edgeNumber++) {
+    capture.advance(edgeNumber * halfPeriod);
+    const changes = [];
+    for (const [id, value] of Object.entries(rows?.[edgeNumber] || {})) {
+      if (id !== clock && inputs.has(id) && (value === 0 || value === 1)) {
+        changes.push({ index: captureModel.pins[`${id}.out`], value });
+      }
+    }
+    for (const index of clocks) changes.push({ index, value: edgeNumber % 2 });
+    capture.apply(changes);
+  }
+  capture.advance((cycles * 2 + 1) * halfPeriod - 1);
+  return {
+    cycles,
+    halfPeriod,
+    tick: capture.tick,
+    referenceClock,
+    labels: traces.map(trace => trace.label),
+    history: capture.history,
+    truncated: capture.history[0]?.tick > 0,
+  };
 }
 
 function edge() {
@@ -82,28 +143,28 @@ self.onmessage = ({ data }) => {
       postMessage({ type: 'verification', revision: data.revision, request: data.request, result: verify(data.graph, data.modules, data.level) });
       return;
     }
+    if (data.type === 'capture') {
+      const trace = captureClockProgram(data.graph, data.modules ?? {}, data.program);
+      postMessage({ type: 'capture', revision: data.revision, request: data.request, trace });
+      return;
+    }
     let timing;
     if (data.type === 'load') {
       revision = data.revision;
       const modules = data.modules ?? {};
       const nextModel = compile(data.graph, modules);
       timing = { terminals: nextModel.outputDelayTicks, chips: measureChipOutputs(data.graph, modules) };
-      const watched = [];
-      labels = [];
-      for (const node of data.graph.nodes.filter(item => ['ANALYZER', 'CLOCK', 'INPUT', 'OUTPUT'].includes(item.type)).sort((a, b) => Number(b.type === 'ANALYZER') - Number(a.type === 'ANALYZER')).slice(0, 24)) {
-        const pin = ['INPUT', 'CLOCK'].includes(node.type) ? 'out' : 'in0';
-        watched.push(nextModel.pins[`${node.id}.${pin}`]);
-        labels.push(node.label || `${node.type === 'ANALYZER' ? 'Probe' : 'Clock'} ${labels.length + 1}`);
-      }
+      const traces = traceSignals(data.graph, nextModel);
+      labels = traces.map(trace => trace.label);
       model = nextModel;
-      simulator = new Simulator(model, watched);
+      simulator = new Simulator(model, traces.map(trace => trace.index));
       running = data.running;
       frequency = data.frequency;
       owedEdges = 0;
       halfPhase = 0;
       lastTime = performance.now();
       unstable = running && !simulator.settle().stable;
-      phaseTicks = Math.max(64, model.propagationDelayTicks + 4);
+      phaseTicks = clockHalfPeriod(model);
       nextEdge = simulator.tick + phaseTicks;
     } else if (!simulator || revision !== data.revision) return;
     else if (data.type === 'input') {
@@ -131,6 +192,6 @@ self.onmessage = ({ data }) => {
     state(timing);
   } catch (error) {
     if (data.type === 'load') { model = undefined; simulator = undefined; }
-    postMessage({ type: 'error', revision: data.revision, request: data.request, message: error.message });
+    postMessage({ type: data.type === 'capture' ? 'capture-error' : 'error', revision: data.revision, request: data.request, message: error.message });
   }
 };

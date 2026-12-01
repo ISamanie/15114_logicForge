@@ -1,4 +1,4 @@
-import { clamp, compile, part, parts, splitEndpoint, uid } from './engine.js';
+import { clamp, compile, MAX_CLOCK_CYCLES, part, parts, splitEndpoint, uid } from './engine.js';
 import { allowedFor, levels, moduleFor, packageSelection, starter, tiers } from './circuits.js';
 import { Board, translateWire, wireAxisAt } from './board.js';
 import { icon, partIcon } from './icons.js';
@@ -36,6 +36,7 @@ let graphs = save.graphs || {};
 let earned = save.earned || {};
 let custom = save.custom || {};
 let progress = save.progress || {};
+const clockPrograms = Object.assign(Object.create(null), save.clockPrograms);
 let mode = location.hash === '#sandbox' || (location.hash !== '#campaign' && save.mode === 'sandbox') ? 'sandbox' : 'campaign';
 let level = levels.find(item => item.id === save.level) || levels[0];
 let frequency = clamp(save.frequency || 1, 1, 10_000_000);
@@ -56,7 +57,9 @@ let space = false;
 let saveRevision = 0;
 let toastTimer;
 let dialogKind;
-let waveform = { zoom: 1, cursor: 1, frozen: null };
+let waveform;
+const waveLeft = 112;
+const waveRight = 16;
 
 const allModules = () => ({ ...overrides, ...earned, ...custom });
 const missionRules = () => allowedFor(level, earned, custom);
@@ -86,7 +89,7 @@ function persist() {
   if (chipEdit) return;
   const revision = ++saveRevision;
   $('#save-status').innerHTML = `${icon('clock', 13)} Saving locally`;
-  saveState({ version: 1, graphs, progress, earned, custom, mode, level: level.id, frequency }).then(() => {
+  saveState({ version: 1, graphs, progress, earned, custom, mode, level: level.id, frequency, clockPrograms }).then(() => {
     if (revision === saveRevision) $('#save-status').innerHTML = `${icon('check-circle', 13)} Saved locally`;
   }).catch(() => {
     if (revision === saveRevision) $('#save-status').innerHTML = `${icon('warning', 13)} Local save unavailable`;
@@ -419,6 +422,20 @@ function runTests() {
 
 worker.onmessage = ({ data }) => {
   if (data.revision !== revision) return;
+  if (data.type === 'capture' || data.type === 'capture-error') {
+    if (dialogKind !== 'wave' || waveform.pending !== data.request) return;
+    waveform.pending = 0;
+    waveform.error = data.message;
+    if (data.trace) {
+      waveform.capture = data.trace;
+      waveform.frozen = null;
+      waveform.zoom = 1;
+      waveform.cursor = 1;
+      $('#wave-zoom').value = '1';
+    }
+    drawWave();
+    return;
+  }
   if (data.type === 'state') {
     latestState = data;
     board.signals = data.pins;
@@ -426,7 +443,7 @@ worker.onmessage = ({ data }) => {
     board.invalidate();
     renderMetrics();
     updateInspector();
-    if (dialogKind === 'wave' && !waveform.frozen) drawWave();
+    if (dialogKind === 'wave' && !waveform.frozen && !waveform.capture && !waveform.pending) drawWave();
     if (dialogKind === 'truth') refreshTruth();
   }
   if (data.type === 'error') {
@@ -918,6 +935,7 @@ async function finishChipEdit() {
   const { key, zoom, pan } = chipEdit;
   chipEdit = null;
   histories.delete(key);
+  delete clockPrograms[key];
   await enter('sandbox');
   board.zoom = zoom;
   board.pan = pan;
@@ -990,23 +1008,136 @@ function deleteChip(id, confirmed = false) {
 }
 
 function showWaveform() {
-  waveform = { zoom: 1, cursor: 1, frozen: null };
-  dialogOpen('wave', 'Signal waveforms', '<div class="wave-controls"><label>Zoom <input class="input" id="wave-zoom" type="range" min="1" max="16" value="1" step="1"></label><button class="secondary" id="wave-freeze">Freeze</button><output id="wave-cursor" class="pin-pill" aria-live="polite"></output></div><div class="wave-wrap"><canvas id="wave-canvas" aria-label="Signal timing diagram"></canvas></div><p id="wave-note"></p>');
+  const inputs = graph.nodes.filter(node => node.type === 'INPUT');
+  const stored = clockPrograms[keyFor()];
+  const namedClock = !graph.nodes.some(node => node.type === 'CLOCK')
+    && inputs.find(node => /^(clk|clock)\d*$/i.test(node.label));
+  const preferred = stored?.clock ?? namedClock?.id;
+  const program = {
+    clock: inputs.some(node => node.id === preferred) ? preferred : '',
+    cycles: clamp(Math.round(stored?.cycles) || 4, 1, MAX_CLOCK_CYCLES),
+    rows: structuredClone(stored?.rows || {}),
+  };
+  waveform = { zoom: 1, cursor: 1, frozen: null, capture: null, pending: 0, edge: 0, inputs, program };
+  const clocks = inputs.map(node => `<option value="${escape(node.id)}">${escape(node.displayLabel || node.label || node.id)}</option>`).join('');
+  dialogOpen('wave', 'Signal waveforms', `
+    <div class="wave-controls">
+      <label>Clock source <select class="input" id="wave-clock"><option value="">Clock blocks / reference</option>${clocks}</select></label>
+      <label>Cycles <input class="input" id="wave-cycles" type="number" min="1" max="${MAX_CLOCK_CYCLES}" value="${program.cycles}" step="1"></label>
+      ${action('wave-run', 'Run capture', 'play', 'primary')}
+    </div>
+    <details class="wave-program">
+      <summary>Program inputs</summary>
+      <div class="wave-controls"><label>Change on <select class="input" id="wave-edge"></select></label></div>
+      <div id="wave-input-values" class="wave-input-values"></div>
+      <p>Hold keeps the last value. For a rising-edge flip-flop, set up data on the preceding falling edge or in Initial values.</p>
+    </details>
+    <div class="wave-controls">
+      <label>Zoom <input class="input" id="wave-zoom" type="range" min="1" max="16" value="1" step="1"></label>
+      ${action('wave-freeze', 'Freeze')}${action('wave-live', 'Back to live')}
+      <output id="wave-cursor" class="pin-pill"></output>
+    </div>
+    <div class="wave-wrap"><canvas id="wave-canvas" aria-label="Signal timing diagram"></canvas></div>
+    <p id="wave-note" role="status"></p>`);
+  $('#wave-clock').value = program.clock;
+  renderWaveEdges();
   const canvas = $('#wave-canvas');
   canvas.addEventListener('pointermove', event => {
     const rect = canvas.getBoundingClientRect();
-    waveform.cursor = clamp((event.clientX - rect.left - 83) / (rect.width - 99), 0, 1);
+    waveform.cursor = clamp((event.clientX - rect.left - waveLeft) / Math.max(1, rect.width - waveLeft - waveRight), 0, 1);
     drawWave();
   });
   drawWave();
 }
 
+function renderWaveEdges() {
+  const edgeCount = waveform.program.cycles * 2;
+  waveform.edge = Math.min(waveform.edge, edgeCount);
+  const options = ['<option value="0">Initial values</option>'];
+  for (let edge = 1; edge <= edgeCount; edge++) {
+    const phase = edge % 2 ? 'rising ↑' : 'falling ↓';
+    options.push(`<option value="${edge}">Cycle ${Math.ceil(edge / 2)} · ${phase}</option>`);
+  }
+  const select = $('#wave-edge');
+  select.innerHTML = options.join('');
+  select.value = String(waveform.edge);
+  renderWaveInputs();
+}
+
+function renderWaveInputs() {
+  const { edge, inputs, program } = waveform;
+  const values = program.rows[edge] || {};
+  const inputsHtml = inputs.filter(node => node.id !== program.clock).map(node => {
+    const value = values[node.id];
+    return `<label class="field">${escape(node.displayLabel || node.label || node.id)}
+      <select class="input" data-wave-input="${escape(node.id)}">
+        <option value="" ${value == null ? 'selected' : ''}>Hold</option>
+        <option value="0" ${value === 0 ? 'selected' : ''}>0 · Low</option>
+        <option value="1" ${value === 1 ? 'selected' : ''}>1 · High</option>
+      </select></label>`;
+  });
+  $('#wave-input-values').innerHTML = inputsHtml.join('') || '<p>Add an input switch to program a signal.</p>';
+}
+
+function changeWaveProgram(target) {
+  const { program } = waveform;
+  if (target.id === 'wave-edge') {
+    waveform.edge = Number(target.value);
+    renderWaveInputs();
+    return;
+  }
+  if (target.id === 'wave-clock') {
+    program.clock = target.value;
+    renderWaveInputs();
+  } else if (target.id === 'wave-cycles') {
+    const cycles = clamp(Math.round(Number(target.value)) || program.cycles, 1, MAX_CLOCK_CYCLES);
+    target.value = cycles;
+    if (cycles === program.cycles) return;
+    program.cycles = cycles;
+    renderWaveEdges();
+  } else if (target.dataset.waveInput) {
+    const id = target.dataset.waveInput;
+    const row = program.rows[waveform.edge] ??= {};
+    if (target.value === '') delete row[id];
+    else row[id] = Number(target.value);
+  } else return;
+  clockPrograms[keyFor()] = program;
+  waveform.changed = Boolean(waveform.capture || waveform.pending);
+  waveform.error = '';
+  persist();
+  drawWave();
+}
+
+function runWaveCapture() {
+  changeWaveProgram($('#wave-cycles'));
+  waveform.pending = ++request;
+  waveform.changed = false;
+  waveform.error = '';
+  post('capture', { request: waveform.pending, graph, modules: allModules(), program: waveform.program });
+  drawWave();
+}
+
 function drawWave() {
-  const state = waveform.frozen || latestState;
+  const { capture, frozen, pending } = waveform;
+  const state = capture || frozen || latestState;
   const canvas = $('#wave-canvas');
   if (!canvas) return;
   const labels = state?.labels || [];
-  $('#wave-note').textContent = labels.length ? 'Move across the diagram to inspect a tick. Changes to input switches propagate through the circuit.' : 'Add an input, output, clock, or logic probe to track a signal.';
+  $('#wave-run').disabled = Boolean(pending);
+  $('#wave-live').disabled = !capture && !pending;
+  const freeze = $('#wave-freeze');
+  freeze.disabled = Boolean(capture || pending);
+  freeze.textContent = frozen ? 'Resume' : 'Freeze';
+  let message = labels.length ? 'Live history. Move across the diagram to inspect a tick.' : 'Add a signal to the circuit or run a clock capture.';
+  if (capture) {
+    message = `${capture.cycles} captured ${capture.cycles === 1 ? 'cycle' : 'cycles'} · ${capture.halfPeriod} ticks per half-cycle`;
+    if (capture.referenceClock) message += ' · Reference clock only';
+    if (capture.truncated) message += ' · Showing the most recent transitions';
+  }
+  if (waveform.changed) message = 'Program changed. Run a new capture to update the trace.';
+  const note = $('#wave-note');
+  const status = waveform.error || (pending ? 'Capturing clock cycles…' : message);
+  if (note.textContent !== status) note.textContent = status;
   const width = canvas.clientWidth;
   const height = Math.max(120, 30 + labels.length * 35);
   const dpr = devicePixelRatio || 1;
@@ -1018,34 +1149,38 @@ function drawWave() {
   if (!history.length) { $('#wave-cursor').textContent = 'No samples'; return; }
   const end = Math.max((state?.tick || 0) + 1, 6);
   const start = Math.max(history[0].tick, end - Math.max(6, Math.ceil((end - history[0].tick) / waveform.zoom)));
-  const plot = width - 99;
-  const xAt = tick => 83 + (tick - start) / Math.max(1, end - start) * plot;
+  const plot = Math.max(1, width - waveLeft - waveRight);
+  const xAt = tick => waveLeft + (tick - start) / Math.max(1, end - start) * plot;
   ctx.textBaseline = 'middle';
   for (let i = 0; i <= 5; i++) {
-    const x = 83 + plot * i / 5;
+    const x = waveLeft + plot * i / 5;
     ctx.strokeStyle = '#45673a'; ctx.beginPath(); ctx.moveTo(x, 24); ctx.lineTo(x, height); ctx.stroke();
     ctx.fillStyle = '#b4c29b'; ctx.textAlign = i === 5 ? 'right' : 'left'; ctx.fillText(String(Math.round(start + (end - start) * i / 5)), x, 13);
   }
   const sample = Math.round(start + (end - start) * waveform.cursor);
   const cursorX = xAt(sample);
   const atCursor = history.findLast(item => item.tick <= sample) || history[0];
+  const first = history.findLast(item => item.tick <= start) || history[0];
+  const transitions = history.filter(entry => entry.tick > start);
   for (const [i, label] of labels.entries()) {
     const y = 40 + i * 35;
-    ctx.fillStyle = '#c4d4a7'; ctx.textAlign = 'left'; ctx.fillText(`${label} ${symbol(atCursor.values[i])}`, 8, y + 3, 68);
+    ctx.fillStyle = '#c4d4a7'; ctx.textAlign = 'left'; ctx.fillText(`${label} ${symbol(atCursor.values[i])}`, 8, y + 3, waveLeft - 14);
     const yAt = value => y + (value === 1 ? -6 : value === 0 ? 9 : 1);
-    const initial = history.findLast(item => item.tick <= start) || history[0];
-    let previous = initial.values[i];
+    let previous = first.values[i];
     ctx.strokeStyle = '#d3f789'; ctx.lineWidth = 1.65;
-    ctx.beginPath(); ctx.moveTo(83, yAt(previous));
-    for (const point of history.filter(entry => entry.tick > start)) {
+    ctx.beginPath(); ctx.moveTo(waveLeft, yAt(previous));
+    for (const point of transitions) {
+      if (point.values[i] === previous) continue;
       ctx.lineTo(xAt(point.tick), yAt(previous));
       previous = point.values[i];
       ctx.lineTo(xAt(point.tick), yAt(previous));
     }
-    ctx.lineTo(width - 16, yAt(previous)); ctx.stroke();
+    ctx.lineTo(waveLeft + plot, yAt(previous)); ctx.stroke();
   }
   ctx.strokeStyle = '#ebba78'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cursorX, 23); ctx.lineTo(cursorX, height); ctx.stroke();
-  $('#wave-cursor').textContent = `Tick ${sample}`;
+  const edge = capture && Math.min(capture.cycles * 2, Math.floor(sample / capture.halfPeriod));
+  const phase = edge ? ` · Cycle ${Math.ceil(edge / 2)} ${edge % 2 ? '↑' : '↓'}` : capture ? ' · Initial' : '';
+  $('#wave-cursor').textContent = `Tick ${sample}${phase}`;
 }
 
 async function showBlueprints() {
@@ -1305,12 +1440,18 @@ document.addEventListener('click', event => {
     case 'reset': confirmReset(); break;
     case 'confirm-reset': board.selection.clear(); setGraph(mode === 'campaign' ? starter(level, level.id === 'not') : empty(), { fit: true }); dialog.close(); break;
     case 'dialog-close': case 'dialog-close-alt': dialog.close(); break;
-    case 'wave-freeze': waveform.frozen = waveform.frozen ? null : latestState; button.textContent = waveform.frozen ? 'Resume' : 'Freeze'; drawWave(); break;
+    case 'wave-freeze': waveform.frozen = waveform.frozen ? null : latestState; drawWave(); break;
+    case 'wave-run': runWaveCapture(); break;
+    case 'wave-live':
+      Object.assign(waveform, { capture: null, frozen: null, pending: 0, changed: false, error: '' });
+      drawWave();
+      break;
     default: break;
   }
 });
 
 document.addEventListener('change', ({ target }) => {
+  if (dialogKind === 'wave') changeWaveProgram(target);
   if (target.id !== 'clock-hz') return;
   frequency = clamp(Math.round(Number(target.value) || 1), 1, 10_000_000);
   target.value = frequency;
@@ -1319,6 +1460,7 @@ document.addEventListener('change', ({ target }) => {
 });
 
 document.addEventListener('input', ({ target }) => {
+  if (dialogKind === 'wave' && target.id === 'wave-cycles' && target.value && target.validity.valid) changeWaveProgram(target);
   if (target.id === 'component-search') {
     renderPalette();
     $('#palette').scrollLeft = 0;

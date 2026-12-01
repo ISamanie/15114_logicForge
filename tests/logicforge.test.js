@@ -269,15 +269,73 @@ function connectToSimulator(t) {
   t.after(() => worker.terminate());
 
   const revision = 42;
-  return async data => {
+  return async (data, expectedType = 'state') => {
     const response = once(worker, 'message');
     worker.postMessage({ ...data, revision });
     const [state] = await response;
-    assert.equal(state.type, 'state', state.message);
+    assert.equal(state.type, expectedType, state.message);
     assert.equal(state.revision, revision);
     return state;
   };
 }
+
+test('clock capture alternates edges and applies input changes on their exact ticks', { timeout: 5000 }, async t => {
+  const graph = circuit(
+    [['CLK', 'CLOCK'], ['D', 'INPUT'], ['and', 'AND'], ['Q', 'OUTPUT']],
+    [['D.out', 'and.in0'], ['CLK.out', 'and.in1'], ['and.out', 'Q.in0']],
+  );
+  const send = connectToSimulator(t);
+  const initial = await send({ type: 'load', graph, modules: {}, running: false, frequency: 1 });
+  const program = { clock: '', cycles: 2, rows: { 0: { D: 1 }, 2: { D: 0 }, 3: { D: 1 }, 4: { D: 0 } } };
+  const { trace } = await send({ type: 'capture', graph, modules: {}, program }, 'capture');
+  assert.deepEqual(trace.labels, ['CLK', 'D', 'Q']);
+  assert.equal(trace.halfPeriod, 64);
+  assert.deepEqual(trace.history, [
+    { tick: 0, values: [0, 1, UNKNOWN] },
+    { tick: 1, values: [0, 1, 0] },
+    { tick: 64, values: [1, 1, 0] },
+    { tick: 65, values: [1, 1, 1] },
+    { tick: 128, values: [0, 0, 1] },
+    { tick: 129, values: [0, 0, 0] },
+    { tick: 192, values: [1, 1, 0] },
+    { tick: 193, values: [1, 1, 1] },
+    { tick: 256, values: [0, 0, 1] },
+    { tick: 257, values: [0, 0, 0] },
+  ]);
+  const live = await send({ type: 'step' });
+  assert.equal(live.tick, initial.tick + 1);
+  assert.equal(live.pins['D.out'], 0);
+  assert.equal(live.pins['CLK.out'], 0);
+
+  const reference = await send({
+    type: 'capture', graph: delayCircuit, modules: {}, program: { clock: '', cycles: 1, rows: {} },
+  }, 'capture');
+  assert.equal(reference.trace.referenceClock, true);
+  assert.equal(reference.trace.labels[0], 'Reference clock');
+  assert.deepEqual(reference.trace.history.slice(-2).map(sample => [sample.tick, sample.values[0]]), [[64, 1], [128, 0]]);
+});
+
+test('a clocked input switch drives the flip-flop blueprint through programmed cycles', { timeout: 5000 }, async t => {
+  const graph = JSON.parse(readFileSync(new URL('../blueprints/dff.json', import.meta.url), 'utf8'));
+  const dataId = graph.inputs.find(pin => pin.label === 'D').id;
+  const clockId = graph.inputs.find(pin => pin.label === 'CLK').id;
+  const send = connectToSimulator(t);
+  const program = {
+    clock: clockId,
+    cycles: 3,
+    rows: { 0: { [dataId]: 1 }, 2: { [dataId]: 0 }, 4: { [dataId]: 1 } },
+  };
+  const { trace } = await send({ type: 'capture', graph, modules: {}, program }, 'capture');
+  assert.deepEqual(trace.labels, ['CLK', 'D', 'Q']);
+  const atHalfCycle = edge => trace.history.findLast(sample => sample.tick < (edge + 1) * trace.halfPeriod).values;
+  assert.deepEqual([1, 2, 3, 4, 5].map(atHalfCycle), [
+    [1, 1, 1],
+    [0, 0, 1],
+    [1, 0, 0],
+    [0, 1, 0],
+    [1, 1, 1],
+  ]);
+});
 
 test('the waveform worker reports rising and falling transitions at the expected ticks', { timeout: 5000 }, async t => {
   const send = connectToSimulator(t);
