@@ -154,8 +154,6 @@ function restore(direction) {
   setGraph(next, { undo: false });
 }
 
-function unlocked(index) { return index === 0 || Boolean(progress[levels[index - 1]?.id]) || Boolean(progress[levels[index]?.id]); }
-
 async function enter(nextMode, nextLevel = level) {
   if (chipEdit) {
     toast('Save or cancel your chip edit before switching workspaces.');
@@ -272,10 +270,9 @@ function renderJourney() {
     const tier = index + 1;
     const opened = expanded.get(tier);
     const missions = levels.filter(item => item.tier === tier);
-    return `<div class="mission-tier"><button class="tier-toggle" data-tier="${tier}" aria-expanded="${Boolean(opened)}"><span>${escape(name)}</span>${icon(opened ? 'down' : 'chevron')}</button>${opened ? missions.map(item => {
-      const available = unlocked(levels.indexOf(item));
-      return `<button class="mission-link" data-level="${item.id}" ${item === level ? 'aria-current="step"' : ''} ${available ? '' : 'disabled'}>${progress[item.id] ? `<span class="done">${icon('check-circle')}</span>` : icon(available ? 'target' : 'lock')}${escape(item.title.replace(/^Build (an? )?/, '').replace(/^([a-z])/, letter => letter.toUpperCase()))}</button>`;
-    }).join('') : ''}</div>`;
+    return `<div class="mission-tier"><button class="tier-toggle" data-tier="${tier}" aria-expanded="${Boolean(opened)}"><span>${escape(name)}</span>${icon(opened ? 'down' : 'chevron')}</button>${opened ? missions.map(item =>
+      `<button class="mission-link" data-level="${item.id}" ${item === level ? 'aria-current="step"' : ''}>${progress[item.id] ? `<span class="done">${icon('check-circle')}</span>` : icon('target')}${escape(item.title.replace(/^Build (an? )?/, '').replace(/^([a-z])/, letter => letter.toUpperCase()))}</button>`,
+    ).join('') : ''}</div>`;
   }).join('')}</div>`;
 }
 
@@ -400,7 +397,7 @@ function updateInspector() {
   const next = levels[levels.indexOf(level) + 1];
   const result = latestTest;
   const message = result ? result.passed ? `Verified · IC unlocked · ${result.gateCount} ${result.gateCount === 1 ? 'gate' : 'gates'} · ${result.propagationDelayTicks} ${result.propagationDelayTicks === 1 ? 'tick' : 'ticks'}` : failure(result) : progress[level.id] ? 'Mission complete · IC unlocked' : '';
-  setContent('verification', `${message ? `<p class="verification-result ${result?.passed || !result ? 'success' : 'failure'}" role="status">${escape(message)}</p>` : ''}${action('verify', pending ? 'Running tests…' : 'Run tests', 'flask', 'primary verify-button', Boolean(pending))}${(result?.passed || progress[level.id]) && next ? action('next-level', 'Next mission', null) : ''}`);
+  setContent('verification', `${message ? `<p class="verification-result ${result?.passed || !result ? 'success' : 'failure'}" role="status">${escape(message)}</p>` : ''}${action('verify', pending ? 'Running tests…' : 'Run tests', 'flask', 'primary verify-button', Boolean(pending))}${next ? action('next-level', 'Next mission', null) : ''}`);
 }
 
 function failure(result) {
@@ -1444,7 +1441,11 @@ document.addEventListener('click', event => {
   const { mode: nextMode, part: type, level: stageId, tier, guide, pinout, blueprint: blueprintId, exportChip, editChip: editId, deleteChip: deleteId, confirmDeleteChip: confirmDeleteId } = button.dataset;
   if (nextMode) { if (mode !== nextMode) enter(nextMode); return; }
   if (type) { selectTool(placing === type ? 'select' : 'place', placing === type ? undefined : type); return; }
-  if (stageId) { const index = levels.findIndex(item => item.id === stageId); if (unlocked(index)) enter('campaign', levels[index]); return; }
+  if (stageId) {
+    const mission = levels.find(item => item.id === stageId);
+    if (mission) enter('campaign', mission);
+    return;
+  }
   if (tier) { const number = Number(tier); expanded.set(number, !expanded.get(number)); renderJourney(); return; }
   if (guide) { showGuide(guide); return; }
   if (pinout) { showPinout(pinout); return; }

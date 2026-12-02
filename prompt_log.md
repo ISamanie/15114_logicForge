@@ -54,3 +54,7 @@ the signal at t = 20 should be metastable, not remain at 0, make it such that th
 add this case to the test suite along with the opposite case ie signal moves from 0->1 instead.
  
 the tick marks on the waveform viewer do not match up with the signals (example here look at the 10 tick mark)
+
+make it so that the user can choose whatever level they want, they do not need to finish a level before moving on to the next
+
+make sure to run test on the blueprint implementation againsts the reference solutions to make sure the blueprint design passes the accompanying campaign mission.

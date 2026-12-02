@@ -212,6 +212,28 @@ test('built-in logic blocks match their truth tables', () => {
   }
 });
 
+test('published campaign blueprints pass their missions with a fresh save', async t => {
+  const readBlueprint = id => JSON.parse(readFileSync(new URL(`../blueprints/${id}.json`, import.meta.url), 'utf8'));
+  const missionByBlueprint = new Map(levels.map(level => [level.id, level]));
+  const prefix = missionByBlueprint.get('prefix');
+  for (const id of ['lookahead', 'kogge-stone', 'brent-kung']) missionByBlueprint.set(id, prefix);
+
+  const examples = readBlueprint('catalog').filter(({ moduleId }) => missionByBlueprint.has(moduleId));
+  assert.ok(examples.length, 'The blueprint catalog contains campaign references');
+  for (const { moduleId, name } of examples) {
+    await t.test(name, () => {
+      const mission = missionByBlueprint.get(moduleId);
+      const modules = mission.instructionSet ? { alu: readBlueprint('alu') } : {};
+      const { rows, ...result } = verify(readBlueprint(moduleId), modules, allowedFor(mission, {}));
+      assert.equal(result.passed, true, JSON.stringify({
+        mission: mission.id,
+        ...result,
+        firstFailingCheck: rows.find(row => !row.passed),
+      }, null, 2));
+    });
+  }
+});
+
 test('a packaged full adder preserves its pins, output values, and per-pin delays', { timeout: 5000 }, async t => {
   const blueprint = JSON.parse(readFileSync(new URL('../blueprints/full-adder.json', import.meta.url), 'utf8'));
   const selected = new Set(blueprint.nodes.map(node => node.id));
