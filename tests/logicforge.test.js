@@ -7,6 +7,7 @@ import { Board } from '../board.js';
 import { allowedFor, levels, packageSelection } from '../circuits.js';
 import { compile, Simulator, UNKNOWN, verify } from '../engine.js';
 import { prepareImport } from '../storage.js';
+import { parseWaveCsv, waveCsvTemplate, waveTraceCsv } from '../waveform-csv.js';
 
 function circuit(components, connections) {
   return {
@@ -335,6 +336,108 @@ test('a clocked input switch drives the flip-flop blueprint through programmed c
     [0, 1, 0],
     [1, 1, 1],
   ]);
+});
+
+test('4-bit register behavior around a setup-time violation', { timeout: 5000 }, async t => {
+  const graph = JSON.parse(readFileSync(new URL('../blueprints/register.json', import.meta.url), 'utf8'));
+  const inputs = Object.fromEntries(graph.inputs.map(({ label, id }) => [label, id]));
+  const highData = { [inputs.D0]: 1, [inputs.D1]: 1 };
+  const unknownOutputs = { tick: 0, values: [UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN] };
+  const send = connectToSimulator(t);
+
+  async function capture(rows) {
+    const program = { clock: inputs.CLK, cycles: 4, rows };
+    const { trace } = await send({ type: 'capture', graph, program }, 'capture');
+    assert.deepEqual(trace.labels.slice(-4), ['Q0', 'Q1', 'Q2', 'Q3']);
+    return trace;
+  }
+
+  function outputTransitions(trace) {
+    const outputs = trace.history.map(({ tick, values }) => ({ tick, values: values.slice(-4) }));
+    return outputs.filter(({ values }, i) => i === 0 || values.some((value, pin) => value !== outputs[i - 1].values[pin]));
+  }
+
+  await t.test('same-edge changes produce tick-by-tick oscillation in the capture and CSV', async () => {
+    const trace = await capture({ 1: highData });
+    const oscillation = Array.from({ length: 130 }, (_, offset) => {
+      const level = offset % 2;
+      return { tick: 69 + offset, values: [level, level, 0, 0] };
+    });
+    assert.deepEqual(outputTransitions(trace), [unknownOutputs, ...oscillation]);
+
+    const csv = waveTraceCsv(trace).trimEnd().split('\r\n');
+    assert.equal(csv[0], 'tick,CLK,D0,D1,D2,D3,Q0,Q1,Q2,Q3');
+    const exportedOutputs = new Map(csv.slice(1).map(line => {
+      const columns = line.split(',');
+      return [Number(columns[0]), columns.slice(-4)];
+    }));
+    assert.deepEqual(exportedOutputs.get(64), ['X', 'X', 'X', 'X']);
+    for (const { tick, values } of oscillation) {
+      assert.deepEqual(exportedOutputs.get(tick), values.map(String), `CSV at tick ${tick}`);
+    }
+    assert.deepEqual(exportedOutputs.get(256), ['1', '1', '0', '0']);
+  });
+
+  await t.test('data set before the rising edge is captured and held without oscillation', async () => {
+    const initial = await capture({ 0: highData });
+    assert.deepEqual(outputTransitions(initial), [
+      unknownOutputs,
+      { tick: 69, values: [UNKNOWN, UNKNOWN, 0, 0] },
+      { tick: 70, values: [1, 1, 0, 0] },
+    ]);
+
+    const fallingEdge = await capture({ 2: highData });
+    assert.deepEqual(outputTransitions(fallingEdge), [
+      unknownOutputs,
+      { tick: 69, values: [0, 0, 0, 0] },
+      { tick: 198, values: [1, 1, 0, 0] },
+    ]);
+  });
+});
+
+test('CSV capture holds omitted inputs and exports the recorded output transitions', { timeout: 5000 }, async t => {
+  const graph = circuit(
+    [['A', 'INPUT'], ['B', 'INPUT'], ['Held', 'INPUT'], ['gate', 'NAND'], ['Y', 'OUTPUT']],
+    [['A.out', 'gate.in0'], ['B.out', 'gate.in1'], ['gate.out', 'Y.in0']],
+  );
+  graph.nodes[1].displayLabel = 'B, data';
+  graph.nodes[2].value = 1;
+  const send = connectToSimulator(t);
+  const csv = '\ufefftick,A,"B, data"\r\n0,0,1\r\n5,1\r\n10,,0\r\n12,0,1\r\n19\r\n';
+  const { trace } = await send({ type: 'capture', graph, program: { csv } }, 'capture');
+  assert.equal(trace.csv, true);
+  assert.equal(trace.tick, 19);
+  assert.equal(waveTraceCsv(trace), [
+    'tick,A,"B, data",Held,Y',
+    '0,0,1,1,X',
+    '1,0,1,1,1',
+    '5,1,1,1,1',
+    '6,1,1,1,0',
+    '10,1,0,1,0',
+    '11,1,0,1,1',
+    '12,0,1,1,1',
+    '19,0,1,1,1',
+    '',
+  ].join('\r\n'));
+});
+
+test('CSV input templates identify duplicate labels and malformed rows report their location', () => {
+  const inputs = [
+    { id: 'a', label: 'Data' }, { id: 'b', label: 'B', displayLabel: 'Data' },
+    { id: 'c', label: '=1+1' }, { id: 'd' },
+  ];
+  const template = waveCsvTemplate(inputs);
+  assert.equal(template, "tick,Data (id:a),Data (id:b),'=1+1,Input switch\r\n0,,,,\r\n");
+  assert.deepEqual(parseWaveCsv(`${template}2,,1,0`, inputs), [
+    { tick: 0, changes: [] },
+    { tick: 2, changes: [{ id: 'b', value: 1 }, { id: 'c', value: 0 }] },
+  ]);
+  assert.deepEqual(parseWaveCsv('tick,id:a,d\n0,1,0', inputs), [
+    { tick: 0, changes: [{ id: 'a', value: 1 }, { id: 'd', value: 0 }] },
+  ]);
+  assert.throws(() => parseWaveCsv('tick,id:a\n0,1\n3,x', inputs), /Line 3, column 2/);
+  assert.throws(() => parseWaveCsv('tick,id:a\n4,1\n3,0', inputs), /Line 3.*increasing/);
+  assert.throws(() => parseWaveCsv('tick,missing\n0,1', inputs), /No unique input matches/);
 });
 
 test('the waveform worker reports rising and falling transitions at the expected ticks', { timeout: 5000 }, async t => {

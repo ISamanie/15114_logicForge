@@ -1,4 +1,5 @@
 import { compile, MAX_CLOCK_CYCLES, parts, Simulator, verify } from './engine.js';
+import { parseWaveCsv } from './waveform-csv.js';
 
 let model;
 let simulator;
@@ -91,6 +92,26 @@ function captureClockProgram(graph, modules, { clock, cycles, rows }) {
   };
 }
 
+function captureCsvProgram(graph, modules, csv) {
+  const rows = parseWaveCsv(csv, graph.nodes.filter(node => node.type === 'INPUT'));
+  const captureModel = compile(graph, modules);
+  const traces = traceSignals(graph, captureModel);
+  const capture = new Simulator(captureModel, traces.map(trace => trace.index), 4096);
+  for (const { tick, changes } of rows) {
+    capture.advance(tick);
+    capture.apply(changes.map(({ id, value }) => ({ index: captureModel.pins[`${id}.out`], value })));
+  }
+  const lastTick = capture.tick;
+  const { stable, elapsed } = capture.settle(clockHalfPeriod(captureModel) - 1);
+  return {
+    csv: true,
+    tick: stable ? lastTick + elapsed : capture.tick,
+    labels: traces.map(trace => trace.label),
+    history: capture.history,
+    truncated: capture.history[0]?.tick > 0,
+  };
+}
+
 function edge() {
   simulator.advance(nextEdge);
   halfPhase ^= 1;
@@ -144,7 +165,10 @@ self.onmessage = ({ data }) => {
       return;
     }
     if (data.type === 'capture') {
-      const trace = captureClockProgram(data.graph, data.modules ?? {}, data.program);
+      const modules = data.modules ?? {};
+      const trace = typeof data.program.csv === 'string'
+        ? captureCsvProgram(data.graph, modules, data.program.csv)
+        : captureClockProgram(data.graph, modules, data.program);
       postMessage({ type: 'capture', revision: data.revision, request: data.request, trace });
       return;
     }

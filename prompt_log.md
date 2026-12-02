@@ -41,3 +41,16 @@ Allow for input/outpit switches/leds to be renamed via double click
 
 allow custom ics to be used in campaign missions
 
+waveform viewer should analyze the circuit with a normal clock (ie the clock should automatically flip every cycle) , inputs on clock edges should be programmable
+
+i want to add more functionality to the waveform viewer, i want to allow the user to provide the program with a csv file where the first column represents the time, and the second column provides the value of the first input, the second column the value of the 2nd input and so on.( the program should assume the input remains constant if no column is given). Would a text file be the best option for this, what would you recommend(we ended up using csv)
+
+the downloadable template should read the current circuit and prefill with the appropriate input signal names
+
+the waveform should also provide a downloadable output file of the same format 
+
+the signal at t = 20 should be metastable, not remain at 0, make it such that this is reflected accurately in the waveform viewer by using a filled box, and writing an x to the waveform output.
+
+add this case to the test suite along with the opposite case ie signal moves from 0->1 instead.
+ 
+the tick marks on the waveform viewer do not match up with the signals (example here look at the 10 tick mark)

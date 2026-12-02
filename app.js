@@ -2,7 +2,8 @@ import { clamp, compile, MAX_CLOCK_CYCLES, part, parts, splitEndpoint, uid } fro
 import { allowedFor, levels, moduleFor, packageSelection, starter, tiers } from './circuits.js';
 import { Board, translateWire, wireAxisAt } from './board.js';
 import { icon, partIcon } from './icons.js';
-import { dependencies, download, loadState, prepareImport, saveState } from './storage.js';
+import { dependencies, download, downloadFile, loadState, prepareImport, saveState } from './storage.js';
+import { waveCsvTemplate, waveTraceCsv } from './waveform-csv.js';
 
 const $ = selector => document.querySelector(selector);
 const escape = (value = '') => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -423,11 +424,12 @@ function runTests() {
 worker.onmessage = ({ data }) => {
   if (data.revision !== revision) return;
   if (data.type === 'capture' || data.type === 'capture-error') {
-    if (dialogKind !== 'wave' || waveform.pending !== data.request) return;
-    waveform.pending = 0;
+    if (dialogKind !== 'wave' || waveform.pending?.id !== data.request) return;
+    waveform.pending = null;
     waveform.error = data.message;
     if (data.trace) {
       waveform.capture = data.trace;
+      if (data.trace.csv) waveform.changed = false;
       waveform.frozen = null;
       waveform.zoom = 1;
       waveform.cursor = 1;
@@ -1018,7 +1020,7 @@ function showWaveform() {
     cycles: clamp(Math.round(stored?.cycles) || 4, 1, MAX_CLOCK_CYCLES),
     rows: structuredClone(stored?.rows || {}),
   };
-  waveform = { zoom: 1, cursor: 1, frozen: null, capture: null, pending: 0, edge: 0, inputs, program };
+  waveform = { zoom: 1, cursor: 1, frozen: null, capture: null, pending: null, edge: 0, inputs, program };
   const clocks = inputs.map(node => `<option value="${escape(node.id)}">${escape(node.displayLabel || node.label || node.id)}</option>`).join('');
   dialogOpen('wave', 'Signal waveforms', `
     <div class="wave-controls">
@@ -1032,6 +1034,15 @@ function showWaveform() {
       <div id="wave-input-values" class="wave-input-values"></div>
       <p>Hold keeps the last value. For a rising-edge flip-flop, set up data on the preceding falling edge or in Initial values.</p>
     </details>
+    <div class="wave-csv">
+      <div class="wave-controls">
+        ${action('wave-import', 'Import CSV', 'upload')}
+        ${action('wave-template', 'Download template')}
+        ${action('wave-export', 'Download CSV', 'download')}
+        <input id="wave-file" type="file" accept=".csv,text/csv,.txt,text/plain" hidden>
+      </div>
+      <p>Use <code>tick</code> followed by input names. Blank cells hold their values. Use an input switch for a CSV-driven clock.</p>
+    </div>
     <div class="wave-controls">
       <label>Zoom <input class="input" id="wave-zoom" type="range" min="1" max="16" value="1" step="1"></label>
       ${action('wave-freeze', 'Freeze')}${action('wave-live', 'Back to live')}
@@ -1040,6 +1051,7 @@ function showWaveform() {
     <div class="wave-wrap"><canvas id="wave-canvas" aria-label="Signal timing diagram"></canvas></div>
     <p id="wave-note" role="status"></p>`);
   $('#wave-clock').value = program.clock;
+  $('#wave-file').addEventListener('change', importWaveCsv);
   renderWaveEdges();
   const canvas = $('#wave-canvas');
   canvas.addEventListener('pointermove', event => {
@@ -1102,7 +1114,7 @@ function changeWaveProgram(target) {
     else row[id] = Number(target.value);
   } else return;
   clockPrograms[keyFor()] = program;
-  waveform.changed = Boolean(waveform.capture || waveform.pending);
+  waveform.changed = waveform.pending?.mode === 'clock' || Boolean(waveform.capture && !waveform.capture.csv);
   waveform.error = '';
   persist();
   drawWave();
@@ -1110,11 +1122,35 @@ function changeWaveProgram(target) {
 
 function runWaveCapture() {
   changeWaveProgram($('#wave-cycles'));
-  waveform.pending = ++request;
   waveform.changed = false;
+  const pending = startWaveCapture('clock');
+  post('capture', { request: pending.id, graph, modules: allModules(), program: waveform.program });
+}
+
+function startWaveCapture(mode) {
+  const pending = { id: ++request, mode };
+  waveform.pending = pending;
   waveform.error = '';
-  post('capture', { request: waveform.pending, graph, modules: allModules(), program: waveform.program });
   drawWave();
+  return pending;
+}
+
+async function importWaveCsv({ target }) {
+  const file = target.files[0];
+  target.value = '';
+  if (!file || waveform.pending) return;
+  const pending = startWaveCapture('csv');
+  try {
+    if (file.size > 1_000_000) throw new Error('Choose a CSV file of 1 MB or less.');
+    const csv = await file.text();
+    if (dialogKind !== 'wave' || waveform.pending !== pending) return;
+    post('capture', { request: pending.id, graph, modules: allModules(), program: { csv } });
+  } catch (error) {
+    if (dialogKind !== 'wave' || waveform.pending !== pending) return;
+    waveform.pending = null;
+    waveform.error = error.message;
+    drawWave();
+  }
 }
 
 function drawWave() {
@@ -1123,20 +1159,24 @@ function drawWave() {
   const canvas = $('#wave-canvas');
   if (!canvas) return;
   const labels = state?.labels || [];
+  const history = state?.history || [];
   $('#wave-run').disabled = Boolean(pending);
+  $('#wave-import').disabled = Boolean(pending);
+  $('#wave-export').disabled = Boolean(pending) || !history.length;
   $('#wave-live').disabled = !capture && !pending;
   const freeze = $('#wave-freeze');
   freeze.disabled = Boolean(capture || pending);
   freeze.textContent = frozen ? 'Resume' : 'Freeze';
   let message = labels.length ? 'Live history. Move across the diagram to inspect a tick.' : 'Add a signal to the circuit or run a clock capture.';
   if (capture) {
-    message = `${capture.cycles} captured ${capture.cycles === 1 ? 'cycle' : 'cycles'} · ${capture.halfPeriod} ticks per half-cycle`;
+    message = capture.csv ? `CSV capture through tick ${capture.tick}`
+      : `${capture.cycles} captured ${capture.cycles === 1 ? 'cycle' : 'cycles'} · ${capture.halfPeriod} ticks per half-cycle`;
     if (capture.referenceClock) message += ' · Reference clock only';
     if (capture.truncated) message += ' · Showing the most recent transitions';
   }
   if (waveform.changed) message = 'Program changed. Run a new capture to update the trace.';
   const note = $('#wave-note');
-  const status = waveform.error || (pending ? 'Capturing clock cycles…' : message);
+  const status = waveform.error || (pending ? (pending.mode === 'csv' ? 'Capturing CSV inputs…' : 'Capturing clock cycles…') : message);
   if (note.textContent !== status) note.textContent = status;
   const width = canvas.clientWidth;
   const height = Math.max(120, 30 + labels.length * 35);
@@ -1145,17 +1185,25 @@ function drawWave() {
   canvas.style.height = `${height}px`;
   const ctx = canvas.getContext('2d'); ctx.scale(dpr, dpr);
   ctx.font = '12px Consolas, monospace';
-  const history = state?.history || [];
   if (!history.length) { $('#wave-cursor').textContent = 'No samples'; return; }
-  const end = Math.max((state?.tick || 0) + 1, 6);
+  const end = capture?.csv ? capture.tick : Math.max((state?.tick || 0) + 1, 6);
   const start = Math.max(history[0].tick, end - Math.max(6, Math.ceil((end - history[0].tick) / waveform.zoom)));
   const plot = Math.max(1, width - waveLeft - waveRight);
   const xAt = tick => waveLeft + (tick - start) / Math.max(1, end - start) * plot;
   ctx.textBaseline = 'middle';
-  for (let i = 0; i <= 5; i++) {
-    const x = waveLeft + plot * i / 5;
-    ctx.strokeStyle = '#45673a'; ctx.beginPath(); ctx.moveTo(x, 24); ctx.lineTo(x, height); ctx.stroke();
-    ctx.fillStyle = '#b4c29b'; ctx.textAlign = i === 5 ? 'right' : 'left'; ctx.fillText(String(Math.round(start + (end - start) * i / 5)), x, 13);
+  ctx.strokeStyle = '#45673a';
+  ctx.fillStyle = '#b4c29b';
+  const divisions = Math.min(5, end - start);
+  const step = (end - start) / Math.max(1, divisions);
+  for (let i = 0; i <= divisions; i++) {
+    const tick = start + Math.round(i * step);
+    const x = xAt(tick);
+    ctx.beginPath();
+    ctx.moveTo(x, 24);
+    ctx.lineTo(x, height);
+    ctx.stroke();
+    ctx.textAlign = i === 0 ? 'left' : i === divisions ? 'right' : 'center';
+    ctx.fillText(String(tick), x, 13);
   }
   const sample = Math.round(start + (end - start) * waveform.cursor);
   const cursorX = xAt(sample);
@@ -1178,8 +1226,9 @@ function drawWave() {
     ctx.lineTo(waveLeft + plot, yAt(previous)); ctx.stroke();
   }
   ctx.strokeStyle = '#ebba78'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cursorX, 23); ctx.lineTo(cursorX, height); ctx.stroke();
-  const edge = capture && Math.min(capture.cycles * 2, Math.floor(sample / capture.halfPeriod));
-  const phase = edge ? ` · Cycle ${Math.ceil(edge / 2)} ${edge % 2 ? '↑' : '↓'}` : capture ? ' · Initial' : '';
+  const clockCapture = capture && !capture.csv;
+  const edge = clockCapture && Math.min(capture.cycles * 2, Math.floor(sample / capture.halfPeriod));
+  const phase = edge ? ` · Cycle ${Math.ceil(edge / 2)} ${edge % 2 ? '↑' : '↓'}` : clockCapture ? ' · Initial' : '';
   $('#wave-cursor').textContent = `Tick ${sample}${phase}`;
 }
 
@@ -1442,8 +1491,15 @@ document.addEventListener('click', event => {
     case 'dialog-close': case 'dialog-close-alt': dialog.close(); break;
     case 'wave-freeze': waveform.frozen = waveform.frozen ? null : latestState; drawWave(); break;
     case 'wave-run': runWaveCapture(); break;
+    case 'wave-import': $('#wave-file').click(); break;
+    case 'wave-template': {
+      const inputs = graph.nodes.filter(node => node.type === 'INPUT');
+      downloadFile(waveCsvTemplate(inputs), 'logicforge-inputs.csv', 'text/csv;charset=utf-8');
+      break;
+    }
+    case 'wave-export': downloadFile(waveTraceCsv(waveform.capture || waveform.frozen || latestState), 'logicforge-waveforms.csv', 'text/csv;charset=utf-8'); break;
     case 'wave-live':
-      Object.assign(waveform, { capture: null, frozen: null, pending: 0, changed: false, error: '' });
+      Object.assign(waveform, { capture: null, frozen: null, pending: null, changed: false, error: '' });
       drawWave();
       break;
     default: break;

@@ -154,10 +154,15 @@ export function dependencies(graph, modules) {
 }
 
 export function download(data, name) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  const filename = `${name.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '') || 'logicforge'}.json`;
+  downloadFile(JSON.stringify(data, null, 2), filename, 'application/json');
+}
+
+export function downloadFile(contents, filename, type) {
+  const url = URL.createObjectURL(new Blob([contents], { type }));
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = `${name.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '') || 'logicforge'}.json`;
+  anchor.download = filename;
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
