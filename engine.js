@@ -210,18 +210,26 @@ export class Simulator {
     this.capture(true);
   }
 
+  // Reads value in values[index]
   read(index) { return index >= 0 ? this.values[index] : (index ?? UNKNOWN); }
 
+  // Captures result if values have changed, only captures the changes to watched signals for waveform viewer.
   capture(force = false) {
     if (!this.watched.length) return;
     const values = this.watched.map(index => this.read(index));
-    const last = this.history.at(-1);
-    if (!force && last && values.every((value, index) => value === last.values[index])) return;
-    if (last?.tick === this.tick) last.values = values;
-    else this.history.push({ tick: this.tick, values });
-    if (this.history.length > this.historyLimit) this.history.shift();
+    const last = this.history.at(-1);   // last recorded history, last contains {tick, values}
+    // only returns if every index,value matches between last and current, meaning we only log 
+    // when signals change, reduces the memory used by the program
+    if (!force && last && values.every((value, index) => value === last.values[index])) return; 
+    if (last?.tick === this.tick) last.values = values;   // if they share the same tick, replace last values
+    else this.history.push({ tick: this.tick, values });  // else add the current values as a new elem in histories
+    if (this.history.length > this.historyLimit) this.history.shift(); // gets rid of older history if it exceeds the max history depth
   }
 
+  // Evaluates basic logic blocks XOR. XNOR, NOR, OR, NAND, AND, NOT, custom ics are expanded into
+  // their basic logic blocks and then simulated. 
+  // Desired is a list of the last calculated value for that signal, if the results differ we add this
+  // signal to the list of pending changes that must be applied.
   evaluate(index) {
     const { type, inputs, delay } = this.model.elements[index];
     const value = logic(type, this.read(inputs[0]), inputs.length > 1 ? this.read(inputs[1]) : UNKNOWN);
@@ -234,6 +242,7 @@ export class Simulator {
     this.pending.get(tick).push({ index, value, version });
   }
 
+  // Looks at 
   apply(changes) {
     const dirty = new Set();
     let changed = false;
@@ -241,8 +250,14 @@ export class Simulator {
       if (this.values[index] === value) continue;
       this.values[index] = value;
       changed = true;
-      for (const next of this.model.dependents[index]) dirty.add(next);
+      // model.dependents contains the indexs of logic blocks that depend on the result of the
+      // current index, when we detect that the current logic block output changes we must check
+      // its dependents to evaluate whether or not its output must also be updated. 
+      for (const next of this.model.dependents[index]) dirty.add(next); 
     }
+    // For each changed/dirty signal we must evaluate again, meaning we traverse the data dependency
+    // graph and add any new signals that may change as a result of the current dirty data. Eval computes
+    // the output and schedules future signal changes in pending
     for (const index of dirty) this.evaluate(index);
     if (changed) this.capture();
     return changed;
@@ -255,6 +270,9 @@ export class Simulator {
     }));
   }
 
+  // advances the current tick as long as pending[tick] signals is not empty, 
+  // calls apply on the pending signals and 
+  // repeats until pendingptick is exhausted, each call to apply can also add more pending events
   advance(target) {
     let lastChange = this.tick;
     while (this.pending.size) {
@@ -269,6 +287,10 @@ export class Simulator {
     return lastChange;
   }
 
+  // Settle calls advance with the current tick to be processed, advance then reads pending to 
+  // grab all the appropriate changes (ie events due on the current tick) and applies the change, 
+  // evaluates/schedules the logical gate output update as a new event in pending, and then returns to 
+  // settle so that the current tick can increment, next in this case.
   settle(limit = 512) {
     const start = this.tick;
     const end = start + limit;

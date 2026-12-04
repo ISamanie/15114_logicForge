@@ -16,9 +16,10 @@ this is done to allow visuals to update correctly when simulating large circuits
 
 
 Instructions to run LogicForge
+My project is also accessible via my portfolio, hosted on github pages.
+This describes how I tested it during development vvv.
 Open powershell in the folder containing package.json and serve.mjs, then run 
     node serve.mjs
 Now you can leave the terminal and open http://localhost:4174/ in your browser. The app should start with the campaign opened up, with links to the other parst of the game ie the sandox or blueprint database.
-
 AI was used to write the majority of the code in this repo, that includes the app itself and the 
 testing infrastructure. GPT-6.2 Sol, Gemini 4 Neon, and  Github Copilot were all used for the development of this project.
